@@ -30,7 +30,7 @@ flowchart LR
 
 以下为当前实现，实机验证范围见[运行条件](../README.md#运行条件)。
 
-- Android 使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。电脑端可从托盘、管理窗口或命令行逐台确认配对、改名或撤销授权。
+- Android 使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。电脑端在管理窗口或命令行逐台确认配对、改名或撤销授权，托盘也可确认或拒绝配对。
 - 每块屏幕一次看一台电脑，左右滑动切换。开启[联动](#多主机双通道与亮灭屏)后，前台应用可跟随选中电脑息屏，即使 USB 线接在另一台电脑上。
 - 多台设备可以同时通过 USB 接入，也能与 Wi-Fi 设备混用。每块屏幕独立选择通道，优先使用 USB。拔线后有可用的 Wi-Fi 通道即可接续，插回后自动转回 USB。切换通道不改变选中的电脑。
 - 每台电脑都可以从本机 Magpie 共享[订阅额度与今日用量](#订阅额度与今日用量)。默认关闭。电脑用户分别决定是否共享今日总量、服务商分项，以及哪些订阅的额度。
@@ -116,7 +116,8 @@ Android 界面使用 Compose。首页按主机分页，模板和自定义组件�
 
 ```mermaid
 flowchart TD
-    A["Avalonia 托盘"] --> C["Nook.Core · Agent"]
+    A["AgentMenu · 托盘"] --> C["Nook.Core · Agent"]
+    W["ManagementWindow · 设备、数据源、设置"] --> C
     B["无桌面命令行"] --> C
     M["本机 Magpie"] -->|按共享范围读取| C
     H["PlatformMonitor 及平台采样"] --> C
@@ -126,6 +127,12 @@ flowchart TD
     V --> D["NookApp · 当前主机的看板"]
     V -->|授权且来自当前主机的新事件| F["MainActivity.applyScreenEvent"]
 ```
+
+### 桌面管理
+
+[AgentMenu](../host/Nook.Desktop/AgentMenu.cs) 用一个定时器刷新托盘和可见的[管理窗口](../host/Nook.Desktop/ManagementWindow.cs)。托盘显示连接摘要和待确认配对，可打开窗口、暂停或恢复 USB、退出。设备列表、改名和撤销放在窗口中。隐藏、重开窗口或切换页面均复用同一个 `Agent`。
+
+有托盘时默认只驻留托盘，关窗隐藏。设置页可选择下次启动 Nook 时打开管理窗口，偏好单独保存在 [desktop.json](../host/Nook.Desktop/DesktopSettings.cs)，不修改操作系统的登录启动设置。没有托盘时始终显示管理窗口，关窗退出。命令行不加载桌面设置。USB 暂停只在本次运行生效。
 
 ### 多屏管理
 
@@ -184,7 +191,7 @@ flowchart TD
 
 共享范围保存在主机的 `sharing.json` 中，对这台电脑的所有已配对屏幕生效。只选某个订阅时，屏幕只收到该账号的额度。全机总量、服务商分项需分别开启，两者都可能涵盖未分享额度的账号。
 
-可通过托盘、管理窗口或[本机命令行](../README.md#本机管理)调整设置。`magpie list` 仅在电脑上列出可选账号，`magpie share` 用所列项目替换当前共享范围，`magpie off` 关闭共享并停止定时读取。
+可通过管理窗口的「数据源」页或[本机命令行](../README.md#本机管理)调整设置。`magpie list` 仅在电脑上列出可选账号，`magpie share` 用所列项目替换当前共享范围，`magpie off` 关闭共享并停止定时读取。管理窗口和 `status` 显示本轮查询完成时间及脱敏的失败原因。失败原因仅在本机可见，调整范围、关闭共享或采集恢复时清除。额度上游读数时间与本轮查询完成时间分别记录。
 
 [Magpie 读取器](../host/Nook.Core/Magpie.cs)只取 `addr` 中的端口，固定访问 `127.0.0.1`，禁用代理和重定向。配置文件按以下顺序定位。
 

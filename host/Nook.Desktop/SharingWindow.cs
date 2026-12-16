@@ -26,7 +26,7 @@ internal sealed class SharingWindow : Window
         Width = 420;
         CanResize = false;
         SizeToContent = SizeToContent.Height;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         _total.IsChecked = _initial.Total;
         _providers.IsChecked = _initial.Providers;

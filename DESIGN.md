@@ -76,3 +76,11 @@ colors:
 - `Today` 上行显示 `Usage.totalTokens` 和 `calls`，下行分列输入、输出和缓存（`cached` 含读写）。[今日总用量](docs/PROTOCOL.md#ai-摘要) 取 Magpie 全部用量，切换订阅或服务商分项时保持不变。
 - [ThemeOption](android/app/src/main/java/com/yakun/nook/ui/Settings.kt) 复用各自的背景、主线色和上传色。预览比例 16∶10，圆角 12 dp。选中时由 1 dp 轮廓线改为 2 dp 主色边框，并在名称旁打勾。
 - macOS 菜单栏用 [App.MenuBarIcon](host/Nook.Desktop/App.cs) 绘制 38 × 34 px 单色显示器和三根柱，按 17 pt 高检查模板图标。[打包脚本](host/package-macos.sh) 用 `Assets/Application.png` 生成应用图标 `Nook.icns`。管理窗口及其他平台的托盘用 `Assets/Nook.png`，Windows 可执行文件用 `Assets/Nook.ico`。
+
+## 桌面管理窗口
+
+[ManagementWindow](host/Nook.Desktop/ManagementWindow.cs) 沿用 Avalonia Fluent。顶部保留主机名、在线设备与通道数量、机器读数。下方三个标签页各自滚动，切换页面时顶部概览保持可见。
+
+- **设备**　待确认请求排在已配对屏幕之前。名称下显示固定编号和通道，右侧保留逐台操作。撤销前展示目标名称与编号。
+- **数据源**　集中展示 Magpie 共享范围、采集时间和当前失败原因。编辑时再展开订阅列表。
+- **设置**　展示局域网发现及 USB 转发状态。有托盘时显示启动偏好。退出入口与窗口关闭动作分开。

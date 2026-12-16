@@ -1,7 +1,18 @@
 namespace Nook.Core;
 
-internal static class PrivateFile
+public static class PrivateFile
 {
+    public static string DirectoryPath
+    {
+        get
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.Create);
+            if (string.IsNullOrEmpty(root)) throw new IOException("找不到本机应用数据目录");
+            return Path.Combine(root, "Nook");
+        }
+    }
+
     public static void Write(string file, byte[] contents, bool overwrite)
     {
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };

@@ -67,10 +67,11 @@ internal sealed class App : Application
         {
             await using var agent = new Agent();
             await agent.StartAsync(_stop.Token);
+            var settings = new DesktopSettings();
             var hasWatcher = !OperatingSystem.IsLinux() || await HasTrayWatcherAsync();
             Dispatcher.UIThread.Post(() =>
             {
-                var menu = new AgentMenu(agent, tray, desktop);
+                var menu = new AgentMenu(agent, tray, desktop, settings);
                 menu.Start(hasWatcher && tray.NativeMenuExporter != null);
             });
             await agent.WaitForShutdownAsync(_stop.Token);

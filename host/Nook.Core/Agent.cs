@@ -22,6 +22,7 @@ public sealed class Agent : IAsyncDisposable
     private string? sharingFile;
     private UsageSharing sharing = UsageSharing.Off;
     private AiSummary? usage;
+    private string? usageError;
     private volatile string discovery = "正在启动局域网发现";
     private volatile string sampleText = "采集中";
     private volatile string usbStatus = "检查 USB 设备";
@@ -35,23 +36,21 @@ public sealed class Agent : IAsyncDisposable
         {
             UsageSharing settings;
             AiSummary? summary;
-            lock (usageGate) (settings, summary) = (sharing, usage);
+            string? failure;
+            lock (usageGate) (settings, summary, failure) = (sharing, usage, usageError);
             var (displays, pending) = Server.Connections();
             int online = displays.Count(display => display.Channels > 0);
             int channels = displays.Sum(display => display.Channels);
             string service = $"已配对 {displays.Length} 台 · 在线 {online} 台 · {channels} 条通道";
             var name = monitor?.Name ?? throw new InvalidOperationException("主机尚未启动");
             return new(name, service, discovery, usbStatus, Server.UsbEnabled, sampleText,
-                summary?.Status() ?? "Magpie · 未共享", settings, displays, pending, error);
+                summary?.Status() ?? "Magpie · 未共享", failure, settings, displays, pending, error);
         }
     }
 
     public async Task StartAsync(CancellationToken token)
     {
-        string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-            Environment.SpecialFolderOption.Create);
-        if (string.IsNullOrEmpty(root)) throw new IOException("找不到本机应用数据目录");
-        string directory = Path.Combine(root, "Nook");
+        string directory = PrivateFile.DirectoryPath;
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
         else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
@@ -66,7 +65,8 @@ public sealed class Agent : IAsyncDisposable
         monitor = new PlatformMonitor();
         server = new NookServer(directory, monitor.Name);
         sharingFile = Path.Combine(directory, "sharing.json");
-        ApplySharing(UsageSharing.Load(sharingFile));
+        var initial = UsageSharing.Load(sharingFile);
+        lock (usageGate) ApplySharing(initial);
         await server.StartAsync(token).ConfigureAwait(false);
         monitor.ScreenChanged += server.Screen;
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
@@ -135,6 +135,7 @@ public sealed class Agent : IAsyncDisposable
     private void ApplySharing(UsageSharing value)
     {
         sharing = value;
+        usageError = null;
         usage = value.Enabled ? new("Magpie", null, value.Total, value.Providers,
             value.Accounts.Length > 0, null, null, null) : null;
     }
@@ -160,7 +161,7 @@ public sealed class Agent : IAsyncDisposable
             lock (usageGate)
             {
                 if (!ReferenceEquals(current, sharing)) continue;
-                usage = result;
+                (usage, usageError) = result;
             }
             await sharingChanged.WaitAsync(TimeSpan.FromMinutes(1), token);
         }

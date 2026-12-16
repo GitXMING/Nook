@@ -64,6 +64,7 @@ public static class LocalControl
                 var state = agent.Status;
                 var rows = new List<string> { state.Name, state.Service, state.Discovery, state.Usb, state.Metrics };
                 rows.Add(state.UsageStatus);
+                if (state.UsageError != null) rows.Add(state.UsageError);
                 if (state.Sharing.Enabled)
                 {
                     var scope = state.Sharing;

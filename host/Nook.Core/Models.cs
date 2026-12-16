@@ -2,7 +2,7 @@ namespace Nook.Core;
 
 public sealed record AgentStatus(
     string Name, string Service, string Discovery, string Usb, bool UsbEnabled,
-    string Metrics, string UsageStatus, UsageSharing Sharing, IReadOnlyList<DisplayStatus> Displays,
+    string Metrics, string UsageStatus, string? UsageError, UsageSharing Sharing, IReadOnlyList<DisplayStatus> Displays,
     IReadOnlyList<PairingRequest> Pending, string? Error);
 
 public sealed record PairingRequest(string Code, string Model);
@@ -14,7 +14,7 @@ public sealed record DisplayStatus(string Id, string Model, string? Alias, int U
     public int Channels => Usb + Wifi;
     public string Summary => $"{Name} · {Id} · {Transport}";
 
-    private string Transport => (Usb, Wifi) switch
+    public string Transport => (Usb, Wifi) switch
     {
         (0, 0) => "离线",
         (1, 0) => "USB",

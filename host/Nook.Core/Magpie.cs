@@ -21,49 +21,61 @@ internal sealed class Magpie(string hostId) : IDisposable
     public async Task<SubscriptionOption[]> ListAccountsAsync(CancellationToken token)
     {
         string endpoint = await EndpointAsync(token);
-        using var document = await FetchAsync(endpoint + Quotas, token)
-            ?? throw new IOException("无法读取 Magpie 额度缓存，请检查本机网关");
+        var response = await FetchAsync(endpoint + Quotas, token);
+        using var document = response.Document ?? throw new IOException($"Magpie 额度 · {response.Error}");
         return Parse(() => Cards(document.RootElement).Select(c => c.Option).Distinct().ToArray())
             ?? throw new IOException("Magpie 订阅列表格式无效");
     }
 
-    public async Task<AiSummary> ReadAsync(UsageSharing sharing, CancellationToken token)
+    public async Task<(AiSummary Summary, string? Error)> ReadAsync(UsageSharing sharing, CancellationToken token)
     {
         bool quotas = sharing.Accounts.Length > 0;
         Usage? total = null;
         ProviderUsage[]? providers = null;
         Account[]? accounts = null;
+        string? failure = null;
         try
         {
             string endpoint = await EndpointAsync(token);
-            var usage = sharing.Total || sharing.Providers ? ReadUsageAsync() : Task.CompletedTask;
-            var subscriptions = quotas ? ReadQuotasAsync() : Task.CompletedTask;
-            await Task.WhenAll(usage, subscriptions);
+            List<Task<string?>> requests = [];
+            if (sharing.Total || sharing.Providers) requests.Add(ReadUsageAsync());
+            if (quotas) requests.Add(ReadQuotasAsync());
+            var errors = await Task.WhenAll(requests);
+            string message = string.Join(" · ", errors.OfType<string>());
+            if (message.Length > 0) failure = message;
 
-            async Task ReadUsageAsync()
+            async Task<string?> ReadUsageAsync()
             {
-                using var document = await FetchAsync(endpoint + Ledger, token);
-                if (document == null) return;
+                var response = await FetchAsync(endpoint + Ledger, token);
+                using var document = response.Document;
+                if (document == null) return $"用量 · {response.Error}";
                 var root = document.RootElement;
                 if (sharing.Total) total = Parse(() => ReadUsage(root));
                 if (sharing.Providers) providers = Parse(() => ReadProviders(root));
+                return (sharing.Total && total == null) || (sharing.Providers && providers == null)
+                    ? "用量 · 响应字段无效" : null;
             }
 
-            async Task ReadQuotasAsync()
+            async Task<string?> ReadQuotasAsync()
             {
-                using var document = await FetchAsync(endpoint + Quotas, token);
-                if (document == null) return;
+                var response = await FetchAsync(endpoint + Quotas, token);
+                using var document = response.Document;
+                if (document == null) return $"额度 · {response.Error}";
+                HashSet<string> issues = [];
                 accounts = Parse(() => Cards(document.RootElement)
                     .Where(c => sharing.Accounts.Contains(c.Option.Id))
-                    .GroupBy(c => c.Option, c => c.Card).Select(ReadAccount).ToArray());
+                    .GroupBy(c => c.Option, c => c.Card).Select(group => ReadAccount(group, issues)).ToArray());
+                if (accounts == null) return "额度 · 订阅列表格式无效";
+                return issues.Count > 0 ? $"额度 · {string.Join("、", issues)}" : null;
             }
         }
         catch (IOException error)
         {
-            Console.Error.WriteLine(error.Message);
+            failure = error.Message;
         }
-        return new AiSummary("Magpie", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sharing.Total,
+        var summary = new AiSummary("Magpie", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sharing.Total,
             sharing.Providers, quotas, total, providers, accounts);
+        return (summary, failure);
     }
 
     private static string ConfigPath()
@@ -103,29 +115,33 @@ internal sealed class Magpie(string hostId) : IDisposable
         }
     }
 
-    private async Task<JsonDocument?> FetchAsync(string url, CancellationToken token)
+    private async Task<(JsonDocument? Document, string? Error)> FetchAsync(string url, CancellationToken token)
     {
         try
         {
             using var response = await http.GetAsync(url, token);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
-            return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+                return (null, $"网关返回 HTTP {(int)response.StatusCode}");
+            return (JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token)), null);
         }
         catch (Exception error) when (error is HttpRequestException or IOException || InvalidData(error)
             || error is OperationCanceledException && !token.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"Magpie 网关响应不可用 ({error.GetType().Name})");
-            return null;
+            // Gateway responses and exception messages may contain account or request details.
+            return (null, error switch
+            {
+                OperationCanceledException => "本机网关请求超时",
+                HttpRequestException or IOException => "无法读取本机网关，请检查 Magpie 是否运行",
+                _ => "网关响应格式无效"
+            });
         }
     }
 
-    private static T? Parse<T>(Func<T?> read) where T : class
+    private static T? Parse<T>(Func<T> read) where T : class
     {
         try { return read(); }
         catch (Exception error) when (InvalidData(error))
         {
-            Console.Error.WriteLine($"Magpie {typeof(T).Name} 数据无效 ({error.GetType().Name})");
             return null;
         }
     }
@@ -154,28 +170,40 @@ internal sealed class Magpie(string hostId) : IDisposable
         }
     }
 
-    private static Account ReadAccount(IGrouping<SubscriptionOption, JsonElement> cards)
+    private static Account ReadAccount(IGrouping<SubscriptionOption, JsonElement> cards, HashSet<string> issues)
     {
         // Plan and balance cards can refer to the same key. Only show a common read time.
         long? readAt = null;
+        bool failed = false;
         var windows = Parse<QuotaWindow[]>(() =>
         {
             readAt = cards.Select(c => Timestamp(c, "readAt")).Aggregate((a, b) => a == b ? a : null);
             List<QuotaWindow> result = [];
-            bool failed = false;
             foreach (var item in cards)
             {
-                if (HasValue(item, "error") || HasValue(item, "readError")) { failed = true; continue; }
+                if (HasValue(item, "error") || HasValue(item, "readError"))
+                {
+                    issues.Add("订阅读取失败");
+                    failed = true;
+                    continue;
+                }
                 foreach (var window in item.GetProperty("windows").EnumerateArray())
                 {
                     // A reset with no fresh reading can contain a synthetic remaining value of 100.
-                    if (HasValue(window, "notReadSince")) { failed = true; continue; }
+                    if (HasValue(window, "notReadSince"))
+                    {
+                        issues.Add("重置后尚未更新");
+                        failed = true;
+                        continue;
+                    }
                     if (Flag(window, "text") || Flag(window, "unlimited") || HasValue(window, "balance")) continue;
                     result.Add(ReadWindow(window));
                 }
             }
-            return failed && result.Count == 0 ? null : [.. result];
+            return [.. result];
         });
+        if (windows == null) issues.Add("窗口数据格式无效");
+        else if (failed && windows.Length == 0) windows = null;
         return new Account(cards.Key.Id, cards.Key.Provider, readAt, windows);
     }
 
