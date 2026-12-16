@@ -4,12 +4,14 @@ using Nook.Core;
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine("""
-        nook-agent                    在前台运行无桌面主机端
-        nook-agent status             查看当前用户的主机状态及待确认比对码
-        nook-agent approve <比对码>   核对后同意配对，替换之前的平板
-        nook-agent reject <比对码>    拒绝配对
-        nook-agent unpair --confirm   撤销当前平板授权
-        nook-agent usb-on | usb-off   恢复或暂停 Nook 的 USB 转发
+        nook-agent                          在前台运行无桌面主机端
+        nook-agent status                   查看设备编号、在线通道和待确认比对码
+        nook-agent approve <比对码>         核对后新增一台显示设备
+        nook-agent reject <比对码>          拒绝本次申请
+        nook-agent rename <编号> <名称>     设置这台设备在本机显示的名称
+        nook-agent reset-name <编号>        恢复显示设备型号
+        nook-agent unpair <编号> --confirm  撤销指定设备的全部通道授权
+        nook-agent usb-on | usb-off         恢复或暂停 Nook 的 USB 转发
         """);
     return 0;
 }

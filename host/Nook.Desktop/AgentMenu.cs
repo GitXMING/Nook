@@ -22,7 +22,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
     private readonly TextBlock _summary = new() { LineHeight = 24, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _buttons = new() { Spacing = 8 };
     private Window? _window;
-    private Window? _confirmation;
+    private Window? _dialog;
     private AgentStatus? _previous;
     private string? _lastError;
     private bool _busy;
@@ -56,7 +56,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
     {
         var status = agent.Status;
         if (_previous == null || status.UsbEnabled != _previous.UsbEnabled ||
-            status.Paired != _previous.Paired || !status.PendingCodes.SequenceEqual(_previous.PendingCodes))
+            !status.Displays.SequenceEqual(_previous.Displays) || !status.Pending.SequenceEqual(_previous.Pending))
         {
             RebuildActions(status);
         }
@@ -78,40 +78,60 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
 
     private static NativeMenuItem Info(string label = "") => new(label) { IsEnabled = false };
 
+    private static void AddAction(NativeMenu menu, StackPanel buttons, string label, Action run)
+    {
+        var item = new NativeMenuItem(label);
+        item.Click += (_, _) => run();
+        menu.Add(item);
+        var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+        button.Click += (_, _) => run();
+        buttons.Children.Add(button);
+    }
+
+    private void AddDevice(string label, string primary, Action onPrimary, string secondary, Action onSecondary)
+    {
+        var menu = new NativeMenu();
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        AddAction(menu, actions, primary, onPrimary);
+        AddAction(menu, actions, secondary, onSecondary);
+        _menu.Add(new NativeMenuItem(label) { Menu = menu });
+        _buttons.Children.Add(new TextBlock
+        {
+            Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0)
+        });
+        _buttons.Children.Add(actions);
+    }
+
     private void RebuildActions(AgentStatus status)
     {
-        tray.ToolTipText = status.PendingCodes.Count == 0 ? "Nook" : "Nook · 请核对平板比对码";
+        tray.ToolTipText = status.Pending.Count == 0 ? "Nook" : "Nook · 请核对配对码";
         while (_menu.Items[^1] != _error) _menu.Items.RemoveAt(_menu.Items.Count - 1);
         _buttons.Children.Clear();
 
-        void AddAction(string label, Action run)
+        if (status.Pending.Count > 0)
         {
-            var item = new NativeMenuItem(label);
-            item.Click += (_, _) => run();
-            _menu.Add(item);
-            var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
-            button.Click += (_, _) => run();
-            _buttons.Children.Add(button);
+            _menu.Add(new NativeMenuItemSeparator());
+            foreach (var request in status.Pending)
+            {
+                AddDevice($"核对 {request.Code} · {request.Model}",
+                    "确认配对", () => Run(() => agent.ApproveAsync(request.Code)),
+                    "拒绝", () => Run(() => agent.RejectAsync(request.Code)));
+            }
         }
 
-        if (status.PendingCodes.Count > 0)
+        if (status.Displays.Count > 0)
         {
-            var note = status.Paired ? "请核对比对码，新配对将替换原平板" : "请核对平板显示的比对码";
             _menu.Add(new NativeMenuItemSeparator());
-            _menu.Add(Info(note));
-            _buttons.Children.Add(new TextBlock { Text = note });
-            foreach (var code in status.PendingCodes)
+            foreach (var display in status.Displays)
             {
-                AddAction($"确认配对  {code}", () => Run(() => agent.ApproveAsync(code)));
-                AddAction($"拒绝  {code}", () => Run(() => agent.RejectAsync(code)));
+                AddDevice(display.Summary, "重命名…", () => Rename(display), "取消配对…", () => ConfirmUnpair(display));
             }
         }
         _menu.Add(new NativeMenuItemSeparator());
-        AddAction(status.UsbEnabled ? "暂停 USB 转发" : "恢复 USB 转发",
+        AddAction(_menu, _buttons, status.UsbEnabled ? "暂停 USB 转发" : "恢复 USB 转发",
             () => Run(() => agent.SetUsbEnabledAsync(!status.UsbEnabled)));
-        if (status.Paired) AddAction("取消配对…", ConfirmUnpair);
         _menu.Add(new NativeMenuItemSeparator());
-        AddAction("退出 Nook", () => desktop.Shutdown());
+        AddAction(_menu, _buttons, "退出 Nook", () => desktop.Shutdown());
     }
 
     private async void Run(Func<Task> command)
@@ -180,18 +200,38 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
         Refresh();
     }
 
-    private void ConfirmUnpair()
+    private void Rename(DisplayStatus display)
     {
-        if (_confirmation != null)
+        var name = new TextBox
         {
-            _confirmation.Activate();
-            return;
-        }
-        var keep = new Button { Content = "保留", IsCancel = true };
-        var unpair = new Button { Content = "取消配对" };
+            Text = display.Alias, PlaceholderText = "使用设备型号", MaxLength = DisplayStatus.MaxNameLength
+        };
+        ShowDeviceDialog(display, "重命名屏幕", name, "保存", () =>
+        {
+            var value = name.Text ?? string.Empty;
+            Run(() => agent.RenameAsync(display.Id, value));
+        });
+    }
+
+    private void ConfirmUnpair(DisplayStatus display)
+    {
+        var notice = new TextBlock
+        {
+            Text = "这台屏幕的所有通道将立即断开。再次连接时需要重新配对。",
+            TextWrapping = TextWrapping.Wrap
+        };
+        ShowDeviceDialog(display, "取消配对？", notice, "取消配对", () => Run(() => agent.UnpairAsync(display.Id)));
+    }
+
+    private void ShowDeviceDialog(DisplayStatus display, string title, Control content, string confirmText, Action submit)
+    {
+        // The tray remains accessible while a dialog is open. Never reuse another screen's confirmation.
+        _dialog?.Close();
+        var cancel = new Button { Content = "返回", IsCancel = true };
+        var confirm = new Button { Content = confirmText, IsDefault = content is TextBox };
         var dialog = new Window
         {
-            Title = "取消与平板的配对？",
+            Title = title,
             Width = 380,
             CanResize = false,
             SizeToContent = SizeToContent.Height,
@@ -203,26 +243,33 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
                 {
                     new TextBlock
                     {
-                        Text = "这台电脑将立即停止向平板发送数据。再次连接时需要重新配对。",
-                        TextWrapping = TextWrapping.Wrap
+                        Text = $"{display.Name} · {display.Id}",
+                        FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
                     },
+                    content,
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal, Spacing = 10,
-                        HorizontalAlignment = HorizontalAlignment.Right, Children = { keep, unpair }
+                        HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, confirm }
                     }
                 }
             }
         };
-        _confirmation = dialog;
-        dialog.Closed += (_, _) => _confirmation = null;
-        keep.Click += (_, _) => dialog.Close();
-        unpair.Click += (_, _) =>
+        _dialog = dialog;
+        dialog.Closed += (_, _) => _dialog = null;
+        cancel.Click += (_, _) => dialog.Close();
+        confirm.Click += (_, _) =>
         {
+            if (_busy) return;
             dialog.Close();
-            Run(agent.UnpairAsync);
+            submit();
         };
         dialog.Show();
         dialog.Activate();
+        if (content is TextBox name)
+        {
+            name.Focus();
+            name.SelectAll();
+        }
     }
 }

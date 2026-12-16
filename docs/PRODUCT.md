@@ -1,6 +1,6 @@
 # Nook 产品与技术决策
 
-Nook 让用户在桌边一眼看清电脑的负载、连接状态和数据是否仍在更新。当前版本面向横屏 Android 平板。
+Nook 让用户在桌边一眼看清电脑的负载、连接状态和数据是否仍在更新。一台电脑可同时连接多块 Android 屏幕，每块屏幕也能切换已配对的电脑。当前布局以横屏平板为基准。
 
 [使用说明](../README.md) · [开发路线](DEVELOPMENT.md) · [界面规范](../DESIGN.md) · [验收规范](ACCEPTANCE.md) · [通信协议](PROTOCOL.md)
 
@@ -14,9 +14,9 @@ flowchart LR
     C -->|"WebSocket over TLS"| D["旧手机 · 今日用量"]
 ```
 
-**规划中的桌边矩阵**　同一台电脑连接几块闲置的 Android 屏幕。电脑统一采集数据，各屏从中选出自己关心的内容。断开其中一台，其他屏幕继续工作。只用一块屏幕时，配对后就有现成的看板，无需先学习编排。
+**规划中的桌边矩阵**　上图展示各屏独立选择内容的目标。当前电脑已统一采集数据，逐台授权，各屏可分别选电脑、主题和联动方式。后续通过模板和自由编排，让平板常驻系统曲线，一台旧手机看订阅额度，另一台看今日用量。
 
-**手机和平板只做横屏**　同一个 Android 应用按可用宽高和长宽比调整布局。小屏优先看清当前值和连接状态，宽屏让曲线展开，空间充足时并排展示多个订阅。配对、设置和组件编辑也沿用横屏。详见[横屏看板与组件编排](../.agents/notes/proposed/android-widgets.md)。
+**手机和平板只做横屏**　计划在同一个 Android 应用中按可用宽高和长宽比调整布局。小屏优先看清当前值和连接状态，宽屏让曲线展开，空间充足时并排展示多个订阅。配对、设置和组件编辑也沿用横屏。详见[横屏看板与组件编排](../.agents/notes/proposed/android-widgets.md)。
 
 | 谁来决定 | 规划中的职责 |
 | --- | --- |
@@ -28,11 +28,11 @@ flowchart LR
 
 ## 产品范围
 
-以下为 **v0.1 当前行为**，实机验证范围见[运行条件](../README.md#运行条件)。
+以下为当前实现，实机验证范围见[运行条件](../README.md#运行条件)。
 
-- Android 平板使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。桌面用户使用托盘菜单，无图形环境使用命令行。
-- 横屏一次看一台电脑，左右滑动切换。开启联动后，平板亮灭跟随支持显示事件的选中电脑，即使 USB 线接在另一台电脑上。
-- 同一台电脑优先用 USB，拔线自动转同一局域网的 Wi-Fi，插回后自动转 USB。切换连接方式不改变选中的电脑。
+- Android 使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。电脑端可从托盘、管理窗口或命令行逐台确认配对、改名或撤销授权。
+- 每块屏幕一次看一台电脑，左右滑动切换。开启联动后，屏幕亮灭跟随支持显示事件的选中电脑，即使 USB 线接在另一台电脑上。
+- 多台设备可以同时通过 USB 接入，也能与 Wi-Fi 设备混用。每块屏幕独立选择通道，优先使用 USB。拔线后有可用的 Wi-Fi 通道即可接续，插回后自动转回 USB。切换通道不改变选中的电脑。
 - Mac mini 从本机 Magpie 获取 Codex 订阅额度和不做任何 Agent、渠道、供应商筛选的今日总用量。其他主机展示各自的机器状态。
 - 两个内置主题共用页面、数据和交互。主题是平板的全局偏好，切换电脑时保持不变。
 - 平板电量和充电状态来自 Android 系统。看板不控制充电策略，也不提供远程命令执行或无线调试入口。
@@ -51,8 +51,8 @@ flowchart LR
 | 状态与网络 | AndroidX ViewModel、Coroutines、StateFlow、OkHttp WebSocket | 按主机保存最新快照，指标、连接、额度独立更新。连接归应用管理，页面重建不重复连接。 |
 | 平板本地 | DataStore、Android Keystore | 保存主题标识、已配对主机和上次选择的主机。密钥由 Keystore 保护。曲线保留在内存，不建历史数据库。 |
 | 主机核心 | .NET 11、C#、[Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)、Kestrel | `Nook.Core` 负责采样、Magpie、配对、传输和屏幕事件。`System.Text.Json` 源生成协议帧，外部摘要按所需字段读取。 |
-| 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、配对和 USB 控制。无托盘的图形环境提供管理窗口。 |
-| 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态和批准配对。两种入口共享身份和核心实现，同一用户一次运行一个主机端。 |
+| 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、逐台管理和 USB 控制。无托盘的图形环境提供管理窗口。 |
+| 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态、批准和拒绝配对、重命名或撤销指定设备。两种入口共享身份和核心实现，同一用户一次运行一个主机端。 |
 | 传输 | 版本化 JSON、[WebSocket over TLS](https://learn.microsoft.com/aspnet/core/fundamentals/native-aot?view=aspnetcore-11.0) | USB 通过 [ADB 反向端口转发](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server) 连接主机，Wi-Fi 使用 [DNS-SD](https://www.nuget.org/packages/Haukcode.Mdns/1.1.24) 发现同一局域网内的服务。两路共用设备身份和授权。 |
 
 `android/`、`host/` 和 `docs/` 分别包含平板端、主机端和文档。数据在本地网络传输，无需云端账号或独立中转服务。桌面托盘只用 Avalonia 原生菜单，不引入其他控件库。
@@ -112,9 +112,21 @@ flowchart TD
     V -->|授权且来自当前主机的新事件| F["MainActivity.applyScreenEvent"]
 ```
 
+### 多屏管理
+
+电脑逐台核对配对码。每份授权都有独立的本机编号，同型号的设备也能区分。设备默认显示 Android 上报的型号，电脑端可以为它取名，例如「桌面左侧」。自定义名称最长 32 个 UTF-16 代码单元，仅在这台电脑上生效，清空后恢复型号。改名不改变凭据或通道。
+
+[Agent.Status](../host/Nook.Core/Agent.cs) 分别统计已配对设备、在线设备和活动通道，另列待确认请求。一台设备同时使用 USB 和 Wi-Fi 时计为一台在线设备、两条通道。最后一条通道断开后保留配对。撤销授权只断开指定设备的全部通道，其他屏幕继续接收数据。详见[设备授权与撤销](PROTOCOL.md#设备授权与撤销)。
+
+### USB 发现与转发
+
+[UsbBridge](../host/Nook.Core/UsbBridge.cs) 通过 `adb track-devices --proto-text` 持续跟踪已授权的物理 USB 设备。主机按 ADB 传输编号逐台检查转发，并为安装了 Nook 的设备建立 `adb reverse`。已有设备连接时仍能发现新插入的设备。单台未安装应用或端口冲突时，其他设备继续处理。
+
+转发就绪只代表 USB 通路可用，Nook 仍须核对配对码或凭据。暂停 USB 转发和退出时，只清理本实例建立且目标未变的转发，保留原有转发和 ADB 服务。暂停时若某台设备清理失败，主机仍拒绝 USB 连接。只要 ADB 仍在跟踪同一传输，再次执行 `usb-off` 或退出时会重试清理该设备。Wi-Fi 通过 mDNS 发现主机，无需开启无线调试。
+
 ### 多主机、双通道与亮灭屏
 
-主机端负责 USB 接入和重新插线时的 `adb reverse` 转发。局域网通过 mDNS 发现主机。每台电脑独立配对。两端核对比对码后由电脑确认。此后 USB 和 Wi-Fi 共用证书身份与授权，主机名、IP 和网络可见性不能代替授权。详见[通信协议](PROTOCOL.md)。
+Android 与每台电脑独立配对，USB 和 Wi-Fi 对同一台电脑共用证书身份与授权。每台电脑的历史和事件归属分别判断。详见[通信协议](PROTOCOL.md)。
 
 ```mermaid
 flowchart TD
@@ -150,6 +162,6 @@ flowchart TD
 
 ## 权限与数据边界
 
-- 日常看板只展示主机主动发送的指标与状态。授权管理由电脑端的本地用户发起。外部消息不能拼接成系统命令。
+- 同一台电脑的各块已授权屏幕收到相同的完整快照。授权管理由电脑端的本地用户发起，显示设备无法远程管理其他屏幕。外部消息不能拼接成系统命令。
 - USB 调试限可信电脑使用。局域网直接连接 Nook 的加密服务，不需要开放网络 ADB。
 - 屏幕联动需要单独的本地授权。没有显示器事件的主机仍可正常提供机器指标。连接中断不会触发关屏。

@@ -17,7 +17,7 @@ flowchart TD
 
 ## 从现有窗口演进
 
-[AgentMenu.ShowWindow](../../../host/Nook.Desktop/AgentMenu.cs#L137) 已有状态摘要和操作按钮。继续把设置塞进托盘会让逐台撤销和选择数据源难以辨认。沿用 Avalonia 窗口，顶部保留本机状态概览，托盘只留连接摘要、打开窗口、USB 快捷操作、待确认配对和退出。
+[AgentMenu.ShowWindow](../../../host/Nook.Desktop/AgentMenu.cs) 已有状态摘要、逐台配对、改名和撤销操作。设备与数据源增多后，托盘菜单会很长。计划沿用 Avalonia 窗口，顶部保留本机状态概览，托盘只留连接摘要、打开窗口、USB 快捷操作、待确认配对和退出。
 
 | v0.5 页面 | 用户要完成的操作 |
 | --- | --- |

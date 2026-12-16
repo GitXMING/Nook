@@ -1,6 +1,7 @@
 package com.yakun.nook.connection
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.yakun.nook.Candidate
@@ -58,6 +59,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
 
     private val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]) + Dispatchers.IO)
     private val store = PairingStore(context)
+    private val model = Build.MODEL.trim()
     private val lock = Mutex()
     private val pairedHosts = linkedMapOf<String, PairedHost>()
     private val links = mutableSetOf<Link>()
@@ -74,6 +76,11 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     init {
         owner.launch {
             val loaded = lock.withLock {
+                if (model.length !in 1..128 || model.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
+                    error = "设备型号无效，无法连接电脑"
+                    publish()
+                    return@launch
+                }
                 accessStore("无法读取配对信息") {
                     store.load().forEach { record -> pairedHosts[record.host.id] = PairedHost(record) }
                     publish()
@@ -104,7 +111,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
             return@change
         }
         val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.toByteString().hex()
-        if (link.socket.send(request("pair", token))) {
+        if (link.socket.send(request("pair", token, model))) {
             error = null
             pending = Pending(link, token)
         } else {
@@ -113,18 +120,20 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     }
 
     fun cancelPairing() = change {
-        pending?.link?.socket?.cancel()
-        pending = null
+        pending?.link?.let(::disconnect)
         error = null
     }
 
-    fun forget(id: String) = change {
-        if (id !in pairedHosts) return@change
+    fun forget(id: String) = change { removePairing(id, null) }
+
+    private suspend fun removePairing(id: String, message: String?) {
+        if (id !in pairedHosts) return
         val remaining = (pairedHosts - id).values.map { it.record }
-        if (!accessStore("无法移除配对") { store.save(remaining) }) return@change
+        if (!accessStore("无法移除配对") { store.save(remaining) }) return
         pairedHosts.remove(id)
-        links.filter { it.id == id }.forEach { it.socket.cancel() }
-        error = null
+        // Retire both links under the lock so queued frames cannot revoke a later pairing.
+        links.filter { it.id == id }.forEach(::disconnect)
+        error = message
     }
 
     fun close() {
@@ -159,10 +168,9 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         while (currentCoroutineContext().isActive) {
             delay(1_000)
             lock.withLock {
-                links.filter { it.id in pairedHosts && it.stale }.forEach {
-                    it.socket.cancel()
-                    disconnect(it)
-                }
+                val stale = links.filter { it.id in pairedHosts && it.stale }
+                stale.forEach(::disconnect)
+                if (stale.isNotEmpty()) publish()
             }
         }
     }
@@ -181,7 +189,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
             try {
                 frames(address).collect { frame ->
                     val message = JSONObject(frame.text)
-                    if (message.get("v") != 1) throw JSONException("Unsupported version")
+                    if (message.get("v") != PROTOCOL_VERSION) throw JSONException("Unsupported version")
                     val type = message.getString("type")
                     lock.withLock {
                         val current = link
@@ -192,7 +200,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
                             links.add(opened)
                             link = opened
                             // host.id was matched to the actual TLS leaf before looking up a token.
-                            pairedHosts[host.id]?.let { opened.socket.send(request("auth", it.record.token)) }
+                            pairedHosts[host.id]?.let { opened.socket.send(request("auth", it.record.token, model)) }
                             publish()
                         } else if (current in links) {
                             receive(current, type, message)
@@ -205,7 +213,14 @@ class HostConnections(context: Context, scope: CoroutineScope) {
                 Log.w("Nook", "Invalid $transport frame")
             } finally {
                 link?.let { closed ->
-                    withContext(NonCancellable) { lock.withLock { disconnect(closed) } }
+                    withContext(NonCancellable) {
+                        lock.withLock {
+                            if (closed in links) {
+                                disconnect(closed)
+                                publish()
+                            }
+                        }
+                    }
                 }
             }
             delay(2_500)
@@ -215,6 +230,10 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     private suspend fun receive(link: Link, type: String, message: JSONObject) {
         when (type) {
             "paired" -> completePairing(link)
+            "revoked" -> {
+                removePairing(link.id, "${link.host.name} 已取消配对，可重新添加")
+                publish()
+            }
             "error" -> {
                 if (pending?.link === link) {
                     pending = null
@@ -222,8 +241,8 @@ class HostConnections(context: Context, scope: CoroutineScope) {
                 } else {
                     pairedHosts[link.id]?.error = message.getString("message")
                 }
+                disconnect(link)
                 publish()
-                link.socket.cancel()
             }
             "snapshot" -> update(link, message)
             "screen" -> {
@@ -243,13 +262,14 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         pending = null
         val record = PairRecord(link.host, pairing.token)
         if (!accessStore("无法保存配对，请重试") { store.save(pairedHosts.values.map { it.record } + record) }) {
-            link.socket.cancel()
+            disconnect(link)
+            publish()
             return
         }
         pairedHosts[link.id] = PairedHost(record)
         links.filter { it.id == link.id }.forEach {
             it.receivedAt = SystemClock.elapsedRealtime()
-            if (it !== link) it.socket.send(request("auth", record.token))
+            if (it !== link) it.socket.send(request("auth", record.token, model))
         }
         error = null
         publish()
@@ -300,7 +320,8 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     }
 
     private fun disconnect(link: Link) {
-        if (!links.remove(link)) return
+        links.remove(link)
+        link.socket.cancel()
         if (pending?.link === link) {
             pending = null
             error = "配对连接中断，请重试"
@@ -309,7 +330,6 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         if (host != null && host.source === link) {
             selectSource(host, links.firstOrNull { it.id == link.id && it.latest != null && !it.stale })
         }
-        publish()
     }
 
     private suspend fun accessStore(message: String, action: suspend () -> Unit): Boolean {

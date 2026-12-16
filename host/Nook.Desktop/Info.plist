@@ -29,6 +29,6 @@
     <key>NSRemovableVolumesUsageDescription</key>
     <string>仅在 Android SDK 安装于外置磁盘时读取 adb 以建立 USB 转发。</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>在本地网络中供已配对的平板查看这台 Mac 的状态。</string>
+    <string>在本地网络中供已配对的手机和平板查看这台 Mac 的状态。</string>
 </dict>
 </plist>

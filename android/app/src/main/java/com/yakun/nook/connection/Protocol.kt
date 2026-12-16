@@ -11,9 +11,14 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal const val PORT = 48231
+internal const val PROTOCOL_VERSION = 2
 
-internal fun request(type: String, token: String): String =
-    JSONObject().put("v", 1).put("type", type).put("token", token).toString()
+internal fun request(type: String, token: String, model: String): String = JSONObject()
+    .put("v", PROTOCOL_VERSION)
+    .put("type", type)
+    .put("token", token)
+    .put("model", model)
+    .toString()
 
 internal fun JSONObject.readHello(fingerprint: String): Host {
     if (getString("hostId") != fingerprint) throw JSONException("Host identity mismatch")
@@ -67,7 +72,7 @@ private fun JSONObject.readCodex(): Codex = Codex(
     }
 )
 
-// Null means unavailable. A missing field in a v1 snapshot is a protocol error.
+// Null means unavailable. A missing snapshot field is a protocol error.
 private inline fun <T> JSONObject.nullable(key: String, read: () -> T): T? =
     if (get(key) === JSONObject.NULL) null else read()
 

@@ -10,6 +10,8 @@ public static class LocalControl
 
     public static async Task<string> SendAsync(string[] args, CancellationToken token)
     {
+        if (args.Any(arg => arg.Contains('\n') || arg.Contains('\r')))
+            throw new InvalidOperationException("本机命令不能包含换行符");
         using var pipe = new NamedPipeClientStream(".", Pipe, PipeDirection.InOut, Options);
         await pipe.ConnectAsync(2_000, token);
         using (var writer = new StreamWriter(pipe, leaveOpen: true))
@@ -39,7 +41,7 @@ public static class LocalControl
                 string reply;
                 try
                 {
-                    reply = await ExecuteAsync(agent, line.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                    reply = await ExecuteAsync(agent, line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
                 {
@@ -63,9 +65,10 @@ public static class LocalControl
                 var rows = new List<string> { state.Name, state.Service, state.Discovery, state.Usb, state.Metrics };
                 if (state.Codex != null) rows.Add(state.Codex);
                 if (state.Error != null) rows.Add(state.Error);
-                rows.Add(state.Paired ? "已配对" : "未配对");
-                foreach (var code in state.PendingCodes)
-                    rows.Add($"待确认 {code} · 请与平板核对后再授权");
+                foreach (var display in state.Displays)
+                    rows.Add(display.Summary);
+                foreach (var request in state.Pending)
+                    rows.Add($"待确认 {request.Code} · {request.Model} · 请核对设备上的比对码");
                 return string.Join(Environment.NewLine, rows);
             case ["approve", var code]:
                 await agent.ApproveAsync(code);
@@ -73,9 +76,15 @@ public static class LocalControl
             case ["reject", var code]:
                 await agent.RejectAsync(code);
                 return "已拒绝配对";
-            case ["unpair", "--confirm"]:
-                await agent.UnpairAsync();
-                return "已撤销平板授权";
+            case ["rename", var id, var name]:
+                await agent.RenameAsync(id, name);
+                return "已更新设备名称";
+            case ["reset-name", var id]:
+                await agent.RenameAsync(id, "");
+                return "已恢复设备型号";
+            case ["unpair", var id, "--confirm"]:
+                await agent.UnpairAsync(id);
+                return "已撤销指定设备的授权";
             case ["usb-on"] or ["usb-off"]:
                 await agent.SetUsbEnabledAsync(command[0] == "usb-on");
                 return agent.Status.Usb;

@@ -40,7 +40,7 @@
 2. **选择电脑**　平板首次启动 Nook 时会进入「添加电脑」。在列表中找到你的电脑，点「配对」。
 3. **在电脑上确认**　核对两端显示的 8 位比对码。确认一致后，在托盘菜单或管理窗口点「确认配对」。命令行用户可在[本机终端](#本机管理)完成确认。
 
-配对成功后，平板会自动显示这台电脑的状态。一台平板可以添加多台电脑，但**每台电脑同时只授权一台平板**。确认新平板会替换原有授权。
+配对成功后，看板会自动显示这台电脑的状态。**一台电脑可以同时连接多块屏幕**，每块屏幕也可以添加多台电脑。逐台核对比对码即可添加新屏幕，已配对的设备继续接收数据。
 
 ## 看板一览
 
@@ -64,25 +64,31 @@ Nook 从本机 `~/.config/magpie/gateway.json` 读取端口。未安装 Magpie �
 | 平板 | Android 8.1（API 27）或更高版本，横屏使用，无需 Root |
 | 电脑 | macOS、Windows 或 Linux。桌面版提供托盘菜单，Linux 桌面缺少托盘时可用管理窗口。无图形界面时使用 `nook-agent` |
 | 局域网 | 两端接入同一可信局域网，允许 Nook 访问本地网络 |
-| USB | 电脑安装 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)，用数据线连接平板。平板开启 USB 调试，只授权可信电脑 |
+| USB | 电脑安装支持 `adb track-devices --proto-text` 的 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)。每台显示设备通过数据线连接，开启 USB 调试，只授权可信电脑 |
 
-**验证进度**　Android 平板与 Apple Silicon Mac mini 已完成实机连接验证。Windows x64 和 Linux x64 已通过目标编译，原生发布和实机联调待验证。多台电脑间的切换与屏幕联动仍需更多实机验证。
+**验证进度**　Windows x64 桌面版和命令行版均已完成 Native AOT 发布，并分别与小米 14 通过 USB 实机连接。此前 Android 平板与 Apple Silicon Mac mini 已完成连接验证，Linux x64 已通过目标编译。多屏和跨平台的覆盖情况见[验收记录](.agents/notes/proposed/multi-display.md#验收记录)。
 
 ## 本机管理
 
-使用命令行版时，保持 `nook-agent` 运行，用同一系统用户另开终端。先运行 `nook-agent status` 查看比对码，与平板核对一致后，再运行 `nook-agent approve <比对码>`。桌面版运行时也可使用这些命令。
+托盘菜单和管理窗口按设备列出名称、编号和在线通道。默认显示设备型号，同型号的屏幕可以分别改名。名称只保存在这台电脑上。设备同时连接 USB 和 Wi-Fi 时，计作 **1 台在线设备、2 条通道**。
+
+使用命令行版时，保持 `nook-agent` 运行，用同一系统用户另开终端。桌面版运行时也可使用这些命令。配对时核对屏幕上的临时比对码，管理已配对设备时使用 `status` 列出的固定编号。
 
 | 命令 | 行为 |
 | --- | --- |
-| `nook-agent status` | 查看连接、采样与等待确认的比对码 |
-| `nook-agent approve <比对码>` | 核对一致后批准当前平板 |
+| `nook-agent status` | 查看采样、各台设备的编号与通道，以及等待确认的比对码 |
+| `nook-agent approve <比对码>` | 核对一致后批准这台显示设备 |
 | `nook-agent reject <比对码>` | 拒绝本次申请 |
+| `nook-agent rename <编号> "<名称>"` | 设置本机显示名称，最长 32 个字符 |
+| `nook-agent reset-name <编号>` | 恢复显示设备型号 |
 | `nook-agent usb-off` / `nook-agent usb-on` | 暂停或恢复 Nook 建立的 USB 转发 |
-| `nook-agent unpair --confirm` | 撤销当前平板的授权，下次连接需重新配对 |
+| `nook-agent unpair <编号> --confirm` | 仅撤销指定设备的授权，断开它的所有通道，下次连接需重新配对 |
 
 ### 连接与隐私
 
-平板通过 mDNS 服务 `_nook._tcp.` 发现局域网内的电脑。USB 和 Wi-Fi 共用同一份配对身份，通过 TCP 48231 上的 TLS WebSocket 传输数据。请仅允许可信局域网访问该端口。本机管理命令只对当前系统用户开放，不通过网络提供。
+手机或平板通过 mDNS 服务 `_nook._tcp.` 发现局域网内的电脑。每台设备单独授权，其 USB 和 Wi-Fi 共用同一份配对身份，通过 TCP 48231 上的 TLS WebSocket 传输数据。请仅允许可信局域网访问该端口。本机管理命令只对当前系统用户开放，不通过网络提供。
+
+两端请一起升级到[协议 v2](docs/PROTOCOL.md)。电脑端只读取 `displays.json` 中的授权。旧版单设备授权未单独迁移的电脑，升级后请重新配对。
 
 macOS 将主机身份保存在 `~/Library/Application Support/Nook/`，Windows 和 Linux 使用当前用户的 `LocalApplicationData/Nook`。请勿将主机身份或配对文件打入安装包或复制到其他电脑。
 

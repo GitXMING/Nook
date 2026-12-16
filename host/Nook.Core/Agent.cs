@@ -22,7 +22,6 @@ public sealed class Agent : IAsyncDisposable
     private volatile string sampleText = "采集中";
     private volatile string usbStatus = "检查 USB 设备";
     private volatile string? error;
-    private volatile bool usbEnabled = true;
 
     private NookServer Server => server ?? throw new InvalidOperationException("主机尚未启动");
 
@@ -34,10 +33,13 @@ public sealed class Agent : IAsyncDisposable
             string? summary = usage == null ? null :
                 $"Magpie · {(usage.Accounts == null ? "额度不可用" : "额度已同步")} · " +
                 (usage.Today == null ? "总用量不可用" : $"今日 {usage.Today.TotalTokens:N0} Token");
-            var count = server?.ConnectionCount ?? 0;
-            string service = server == null ? "正在启动" : count == 0 ? "等待平板连接" : $"平板在线 · {count} 条通道";
-            return new(monitor?.Name ?? "Nook", service, discovery, usbStatus, usbEnabled, sampleText,
-                summary, server?.Paired == true, server?.PendingCodes ?? [], error);
+            var (displays, pending) = Server.Connections();
+            int online = displays.Count(display => display.Channels > 0);
+            int channels = displays.Sum(display => display.Channels);
+            string service = $"已配对 {displays.Length} 台 · 在线 {online} 台 · {channels} 条通道";
+            var name = monitor?.Name ?? throw new InvalidOperationException("主机尚未启动");
+            return new(name, service, discovery, usbStatus, Server.UsbEnabled, sampleText,
+                summary, displays, pending, error);
         }
     }
 
@@ -137,8 +139,8 @@ public sealed class Agent : IAsyncDisposable
             await usbLock.WaitAsync(token);
             try
             {
-                if (usbEnabled)
-                    usbStatus = Server.UsbConnected ? "USB 已连接" : await usb.RefreshAsync(token);
+                if (Server.UsbEnabled)
+                    usbStatus = await usb.RefreshAsync(token);
             }
             catch (Exception ex) when (ex is IOException or Win32Exception)
             {
@@ -157,18 +159,21 @@ public sealed class Agent : IAsyncDisposable
         await usbLock.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            Server.SetUsbEnabled(enabled);
             if (enabled)
             {
-                usbEnabled = true;
                 usbStatus = await usb.RefreshAsync(token);
             }
             else
             {
-                await usb.StopAsync();
-                await Server.CloseUsbAsync();
-                usbEnabled = false;
+                await usb.StopAsync(exiting: false);
                 usbStatus = "USB 转发已暂停";
             }
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception)
+        {
+            usbStatus = (enabled ? "USB 不可用 · " : "USB 已暂停，转发清理失败 · ") + ex.Message;
+            throw new IOException(usbStatus, ex);
         }
         finally
         {
@@ -178,7 +183,8 @@ public sealed class Agent : IAsyncDisposable
 
     public Task ApproveAsync(string code) => Server.ApproveAsync(code);
     public Task RejectAsync(string code) => Server.RejectAsync(code);
-    public Task UnpairAsync() => Server.UnpairAsync();
+    public Task RenameAsync(string id, string name) => Server.RenameAsync(id, name);
+    public Task UnpairAsync(string id) => Server.UnpairAsync(id);
 
     public async ValueTask DisposeAsync()
     {
@@ -196,12 +202,20 @@ public sealed class Agent : IAsyncDisposable
         {
             advertiser?.Dispose();
             monitor?.Dispose();
-            if (server != null) await server.DisposeAsync();
-            try { await usb.StopAsync(); }
-            catch (IOException ex) { Console.Error.WriteLine(ex.Message); }
-            usbLock.Dispose();
-            lifetime.Dispose();
-            ownership?.Dispose();
+            // A tray action may still be finishing an adb bind outside the worker tasks.
+            await usbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (server != null) await server.DisposeAsync();
+                try { await usb.StopAsync(exiting: true); }
+                catch (Exception ex) when (ex is IOException or Win32Exception) { Console.Error.WriteLine(ex.Message); }
+            }
+            finally
+            {
+                usbLock.Dispose();
+                lifetime.Dispose();
+                ownership?.Dispose();
+            }
         }
     }
 }

@@ -1,13 +1,27 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 
 namespace Nook.Core;
 
 internal sealed class UsbBridge
 {
     private const string PackageName = "com.yakun.nook";
+    // External changes to reverse ports do not produce USB attach or detach events.
+    private static readonly TimeSpan ForwardCheckInterval = TimeSpan.FromMinutes(1);
     private static readonly string Port = $"tcp:{Agent.Port}";
     private readonly string? adb = FindAdb();
-    private string? ownedSerial;
+    private Process? tracker;
+    private Task<HashSet<string>>? update;
+    private Dictionary<string, Forward> forwards = [];
+
+    private sealed class Forward(string transport)
+    {
+        public string Transport { get; } = transport;
+        public long? VerifiedAt { get; set; }
+        public bool Owned { get; set; }
+    }
 
     private static string? FindAdb()
     {
@@ -35,35 +49,152 @@ internal sealed class UsbBridge
     public async Task<string> RefreshAsync(CancellationToken token)
     {
         if (adb == null) return "未找到 adb · 可用局域网连接";
-        var devices = await RunAsync(token, "devices", "-l");
-        if (!devices.Split('\n').Any(row =>
-                row.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [_, "device", ..]))
-            return "等待连接 USB";
+        try
+        {
+            // On Windows "devices -l" can omit the bus path even for physical USB devices.
+            if (tracker == null)
+            {
+                tracker = Start("track-devices", "--proto-text");
+                tracker.BeginErrorReadLine();
+                update = ReadDevicesAsync(tracker.StandardOutput);
+                await update.WaitAsync(TimeSpan.FromSeconds(5), token);
+            }
+            await ApplyChangesAsync(tracker);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException)
+        {
+            // Transport IDs can be reused by the next ADB server.
+            forwards.Clear();
+            await StopTrackerAsync();
+            token.ThrowIfCancellationRequested();
+            throw new IOException("无法跟踪 USB 设备，请检查 adb 是否支持 track-devices --proto-text", ex);
+        }
 
-        // -d selects a physical USB transport even when emulators or network devices are present.
-        string serial = await RunAsync(token, "-d", "get-serialno");
-        if (serial.Length == 0 || serial == "unknown") return "等待 USB 设备授权";
-        string? destination = await DestinationAsync(serial, token);
-        if (destination != null) return destination == Port ? "USB 转发就绪" : "USB 端口被占用";
-        if (!(await RunAsync(token, "-s", serial, "shell", "pm", "path", PackageName)).StartsWith("package:", StringComparison.Ordinal))
-            return "请在平板上安装 Nook";
-        await RunAsync(token, "-s", serial, "reverse", "--no-rebind", Port, Port);
-        ownedSerial = serial;
-        return "USB 转发就绪";
+        if (forwards.Count == 0) return "等待 USB 设备连接或授权";
+        var states = await Task.WhenAll(forwards.Values.Select(f => EnsureForwardAsync(f, token)));
+        return "USB · " + string.Join(" · ", states.GroupBy(s => s).Select(group => $"{group.Count()} 台{group.Key}"));
     }
 
-    public async Task StopAsync()
+    private async Task ApplyChangesAsync(Process process)
     {
-        if (ownedSerial is not { } serial) return;
-        if (await DestinationAsync(serial, CancellationToken.None) == Port)
-            await RunAsync(CancellationToken.None, "-s", serial, "reverse", "--remove", Port);
-        ownedSerial = null;
+        while (update is { IsCompleted: true } pending)
+        {
+            update = null;
+            var devices = await pending;
+            // ADB drops the reverse listener when its transport disconnects.
+            forwards = devices.ToDictionary(id => id, id =>
+                forwards.TryGetValue(id, out var forward) ? forward : new Forward(id));
+            update = ReadDevicesAsync(process.StandardOutput);
+        }
     }
 
-    private async Task<string?> DestinationAsync(string serial, CancellationToken token)
+    private static async Task<HashSet<string>> ReadDevicesAsync(StreamReader output)
     {
-        var forwards = await RunAsync(token, "-s", serial, "reverse", "--list");
-        foreach (var row in forwards.Split('\n', StringSplitOptions.TrimEntries))
+        // The length prefix counts UTF-8 bytes before adb.exe expands LF to CRLF on Windows.
+        var header = new char[4];
+        if (await output.ReadBlockAsync(header) != header.Length) throw new EndOfStreamException();
+        if (!int.TryParse(header, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int remaining))
+            throw new IOException("adb 设备列表长度无效");
+        HashSet<string> devices = [];
+        bool usb = false, online = false;
+        string? id = null;
+        while (remaining > 0)
+        {
+            var line = await output.ReadLineAsync() ?? throw new EndOfStreamException();
+            remaining -= Encoding.UTF8.GetByteCount(line) + 1;
+            if (line == "  state: DEVICE") online = true;
+            else if (line == "  connection_type: USB") usb = true;
+            else if (line.StartsWith("  transport_id: ", StringComparison.Ordinal)) id = line["  transport_id: ".Length..];
+            else if (line == "}")
+            {
+                if (online && usb)
+                {
+                    if (!ulong.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value == 0)
+                        throw new IOException("adb 传输编号无效");
+                    devices.Add(id);
+                }
+                usb = online = false;
+                id = null;
+            }
+        }
+        if (remaining != 0) throw new IOException("adb 设备列表长度不匹配");
+        return devices;
+    }
+
+    private async Task<string> EnsureForwardAsync(Forward forward, CancellationToken token)
+    {
+        if (forward.VerifiedAt is long last && Stopwatch.GetElapsedTime(last) < ForwardCheckInterval)
+            return "转发就绪";
+        var id = forward.Transport;
+        try
+        {
+            string? destination = await DestinationAsync(id, token);
+            if (destination != Port) forward.Owned = false;
+            if (destination == null)
+            {
+                var packages = await RunAsync(token, "-t", id, "shell", "pm", "list", "packages", PackageName);
+                if (!packages.Split('\n', StringSplitOptions.TrimEntries).Contains($"package:{PackageName}"))
+                    return "未安装 Nook";
+                // Complete an in-flight bind before shutdown determines which listeners to remove.
+                token.ThrowIfCancellationRequested();
+                await RunAsync(CancellationToken.None, "-t", id, "reverse", "--no-rebind", Port, Port);
+                forward.Owned = true;
+            }
+            else if (destination != Port) return "端口被占用";
+            forward.VerifiedAt = Stopwatch.GetTimestamp();
+            return "转发就绪";
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception)
+        {
+            return "转发失败 · " + ex.Message;
+        }
+    }
+
+    public async Task StopAsync(bool exiting)
+    {
+        bool keepTracking = false;
+        try
+        {
+            if (tracker is not { HasExited: false }) return;
+            await ApplyChangesAsync(tracker);
+            // A failed pause must retain ownership of unresolved ports on the same ADB transport.
+            keepTracking = !exiting;
+            foreach (var forward in forwards.Values) forward.VerifiedAt = null;
+            await Task.WhenAll(forwards.Values.Where(f => f.Owned).Select(async f =>
+            {
+                if (await DestinationAsync(f.Transport, CancellationToken.None) == Port)
+                    await RunAsync(CancellationToken.None, "-t", f.Transport, "reverse", "--remove", Port);
+                f.Owned = false;
+            }));
+            keepTracking = false;
+        }
+        finally
+        {
+            if (!keepTracking)
+            {
+                forwards.Clear();
+                await StopTrackerAsync();
+            }
+        }
+    }
+
+    private async Task StopTrackerAsync()
+    {
+        if (tracker == null) return;
+        using var process = tracker;
+        tracker = null;
+        if (!process.HasExited) process.Kill();
+        await process.WaitForExitAsync();
+        if (update is not { } pending) return;
+        update = null;
+        try { await pending; }
+        catch (EndOfStreamException) { /* Killing the tracker closes the pending device list read. */ }
+    }
+
+    private async Task<string?> DestinationAsync(string id, CancellationToken token)
+    {
+        var mappings = await RunAsync(token, "-t", id, "reverse", "--list");
+        foreach (var row in mappings.Split('\n', StringSplitOptions.TrimEntries))
         {
             if (row.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var from, var to] && from == Port)
                 return to;
@@ -71,17 +202,23 @@ internal sealed class UsbBridge
         return null;
     }
 
-    private async Task<string> RunAsync(CancellationToken token, params string[] arguments)
+    private Process Start(params string[] arguments)
     {
         var info = new ProcessStartInfo(adb!)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new IOException("无法启动 adb");
+        return Process.Start(info) ?? throw new IOException("无法启动 adb");
+    }
+
+    private async Task<string> RunAsync(CancellationToken token, params string[] arguments)
+    {
+        using var process = Start(arguments);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try

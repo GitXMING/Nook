@@ -1,8 +1,8 @@
 # 主机轻量化与 WebSocket 推送
 
-**状态**　保留 WebSocket 长连接。以下优化仅作规划，尚未测量资源基线，也未实施或验收。
+**状态**　保留 WebSocket 长连接。下文以多屏授权和协议 v2 为起点，空闲降频、分频推送等优化仍在规划中，未实施、未验收。
 
-[开发路线](../../../docs/DEVELOPMENT.md) · [现行协议 v1](../../../docs/PROTOCOL.md) · [主机测量口径](../../../docs/ACCEPTANCE.md#主机资源与通信)
+[开发路线](../../../docs/DEVELOPMENT.md) · [现行协议 v2](../../../docs/PROTOCOL.md) · [主机测量口径](../../../docs/ACCEPTANCE.md#主机资源与通信)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
 ## 现状与取舍
 
-上图是 [Agent](../../../host/Nook.Core/Agent.cs#L81) 与 [NookServer](../../../host/Nook.Core/Network/NookServer.cs#L111) 的现有路径。一次采集和编码可以供多屏共用，连接增加仍会增加套接字、队列、TLS 加密和发送开销。同一台平板的 USB、Wi-Fi 都认证后会各收一份完整快照。
+上图是 [Agent](../../../host/Nook.Core/Agent.cs) 与 [NookServer](../../../host/Nook.Core/Network/NookServer.cs) 的现有路径。所有已认证设备共用一次采集和编码，每条通道仍有独立的套接字、队列、TLS 加密和发送开销。两块屏幕中，一块同时通过 USB 和 Wi-Fi 连接，另一块只用 Wi-Fi，主机每轮编码一次、发送三份。测量时分别记录已配对设备数、在线设备数和活动通道数。待确认请求和已就绪的 USB 转发不计入已认证通道。
 
 保留 WSS、版本化 JSON 和服务端推送。改为逐组件轮询会把相同数据的请求次数交给布局决定，也不能直接沿用现有的亮灭屏事件通道。先减少空闲工作和重复传输，再用实测决定是否值得引入订阅状态。
 
@@ -35,9 +35,9 @@ flowchart TD
 | 多屏在线 | 每个指标按主机采一次，每份相同内容只编码一次，按授权分发，保留每条连接的有界队列 | 新增屏幕或组件不重置其他屏幕曲线，不重复读取 Magpie。慢连接不拖住其他设备 |
 | 最后一条有效连接退出 | 回到本机需要的采集频率 | 只拔掉 USB 时先核对 Wi-Fi 和其他屏幕是否仍在线 |
 
-[PlatformMonitor.Sample](../../../host/Nook.Core/Platforms/PlatformMonitor.cs#L41) 同时负责差分基线和显示器变化检测。恢复采集时重新建立基线，不把空闲期间的状态差异当作刚发生的亮灭事件。具体降频幅度由测量决定。
+[PlatformMonitor.Sample](../../../host/Nook.Core/Platforms/PlatformMonitor.cs) 同时负责差分基线和显示器变化检测。恢复采集时重新建立基线，不把空闲期间的状态差异当作刚发生的亮灭事件。具体降频幅度由测量决定。
 
-空闲时还要单独观察 [Agent.MaintainConnectionsAsync](../../../host/Nook.Core/Agent.cs#L115)。它每 3 秒检查一次连接，在启用 USB 且没有已连接的 USB 通道时调用 `UsbBridge.RefreshAsync`。记录这部分唤醒和 ADB 开销，若调整发现频率，同步对比首次插线到可配对的等待时间。
+启用 USB 后，[Agent.MaintainConnectionsAsync](../../../host/Nook.Core/Agent.cs) 每 3 秒调用 [UsbBridge.RefreshAsync](../../../host/Nook.Core/UsbBridge.cs)，即使已有屏幕连接也继续处理后续插拔。`adb track-devices --proto-text` 常驻跟踪设备变化，已就绪的转发每隔约 1 分钟复查一次。分别测量无设备、已连接多台设备、新增或拔除其中一台时的主机与 ADB 开销。若调整发现频率，同时对比首次插线和追加设备到可配对的等待时间。
 
 ## 第二步 · 按数据变化推送
 
@@ -51,14 +51,14 @@ flowchart TD
 | 显示器亮灭 | 只发实时事件，不补发。由显示设备自行判断是否联动 |
 | 心跳 | 单独维护连接存活。心跳成功不能证明某项数据仍在采集 |
 
-**协议变更点**　v1 的 [HostConnections.update](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt#L258) 按采样时间丢弃旧帧，[readSnapshot](../../../android/app/src/main/java/com/yakun/nook/connection/Protocol.kt#L30) 在 Mac mini 上要求完整的 `codex`。不能直接省略字段，也不能把独立的 AI 更新套用到机器采样的时间戳上。实施前确定全量与局部更新的顺序、数据清除语义和通道切换规则，保证新连接能重建状态，旧连接迟到的数据不能覆盖它。
+**协议变更点**　v2 的 [HostConnections.update](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 按采样时间丢弃旧帧，[readSnapshot](../../../android/app/src/main/java/com/yakun/nook/connection/Protocol.kt) 在 Mac mini 上要求完整的 `codex`。不能直接省略字段，也不能把独立的 AI 更新套用到机器采样的时间戳上。实施前确定全量与局部更新的顺序、数据清除语义和通道切换规则，保证新连接能重建状态，旧连接迟到的数据不能覆盖它。保留 `revoked` 的逐设备撤销语义，停止向被撤销设备的全部通道推送。
 
-**发送队列**　当前 [Peer.Queue](../../../host/Nook.Core/Network/NookServer.cs#L271) 最多容纳两条待发消息，写入失败会中止该连接。若把首份状态拆成机器指标、额度、用量三帧连续入队，前两帧尚未取出时第三帧就会失败。首份状态优先合并发送。分频后要核对多项数据同时变化、屏幕事件到达时的发送顺序和慢连接表现。
+**发送队列**　当前 [Peer.Queue](../../../host/Nook.Core/Network/NookServer.cs) 最多容纳两条待发消息，写入失败会中止该连接。若把首份状态拆成机器指标、额度、用量三帧连续入队，前两帧尚未取出时第三帧就会失败。首份状态优先合并发送。分频后要核对多项数据同时变化、屏幕事件到达时的发送顺序和慢连接表现。
 
 ## 由测量决定的两项优化
 
-- **双通道**　先保留 USB 优先、Wi-Fi 随时接管。若双份流量代价显著，再比较备用通道降频与保持完整推送。降频要解决 [5 秒无新快照即过期](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt#L156) 的冲突，并记录拔线到新数据可见的时间。
-- **按需订阅**　若无关数据占用明显，由显示端合并所有组件的需求，按设备订阅机器指标、额度或用量。v1 握手后不接受业务请求。纯 AI 看板可能长时间没有数值变化，须能区分「读取成功但数值未变」「采集停止」「连接断开」。实施前确定各类数据的有效期、最近成功读取时间和重新同步条件。订阅不能扩大主机授权。
+- **双通道**　先保留 USB 优先、Wi-Fi 随时接管。若双份流量代价显著，再比较备用通道降频与保持完整推送。降频要解决 [5 秒无新快照即过期](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 的冲突，并记录拔线到新数据可见的时间。
+- **按需订阅**　若无关数据占用明显，由显示端合并所有组件的需求，按设备订阅机器指标、额度或用量。v2 握手后不接受业务请求。纯 AI 看板可能长时间没有数值变化，须能区分「读取成功但数值未变」「采集停止」「连接断开」。实施前确定各类数据的有效期、最近成功读取时间和重新同步条件。订阅不能扩大主机授权。
 
 ## 验收依据
 

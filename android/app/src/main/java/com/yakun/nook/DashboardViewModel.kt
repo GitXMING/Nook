@@ -66,7 +66,8 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     // A change of screen authority takes effect before the asynchronous disk write.
     fun select(id: String) {
         val current = checkNotNull(state.value)
-        if (id == current.selectedId) return
+        // A menu or pager can finish a selection after that computer revoked this display.
+        if (id == current.selectedId || current.hosts.none { it.id == id }) return
         dashboard.value = current.copy(selectedId = id)
         saveSelection(id)
     }

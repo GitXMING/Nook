@@ -18,18 +18,27 @@ internal sealed class NookServer : IAsyncDisposable
     private readonly ServerIdentity identity;
     private readonly WebApplication app;
     private readonly byte[] greeting;
+    private static readonly byte[] Revoked = JsonSerializer.SerializeToUtf8Bytes(new Message("revoked"), Protocol.Default.Message);
     private readonly Lock gate = new();
     private readonly HashSet<Peer> peers = [];
+    private volatile bool usbEnabled = true;
 
     public string HostId => identity.HostId;
-    public bool Paired { get { lock (gate) return identity.Paired; } }
-    public int ConnectionCount { get { lock (gate) return peers.Count(p => p.Active); } }
-    public bool UsbConnected { get { lock (gate) return peers.Any(p => p.Active && p.Usb); } }
-    public IReadOnlyList<string> PendingCodes
+    public bool UsbEnabled => usbEnabled;
+
+    public (DisplayStatus[] Displays, PairingRequest[] Pending) Connections()
     {
-        get
+        lock (gate)
         {
-            lock (gate) return peers.Select(p => p.Pending?.Code).OfType<string>().ToArray();
+            var active = peers.Where(p => p.Active).ToLookup(p => p.DisplayId);
+            var displays = identity.Grants.Select(grant =>
+            {
+                var channels = active[grant.Id];
+                int usb = channels.Count(p => p.Usb);
+                return new DisplayStatus(grant.Id, grant.Model, grant.Alias, usb, channels.Count() - usb);
+            }).ToArray();
+            var pending = peers.Select(p => p.Pending?.Request).OfType<PairingRequest>().ToArray();
+            return (displays, pending);
         }
     }
 
@@ -67,45 +76,50 @@ internal sealed class NookServer : IAsyncDisposable
     {
         lock (gate)
         {
-            var (peer, hash) = FindPending(code);
-            identity.Pair(hash);
-            DisconnectTablet("已改为配对另一台平板");
-            peer.Activate();
+            var (peer, pending) = FindPending(code);
+            peer.Activate(identity.Pair(pending.Hash, pending.Request.Model));
             peer.Queue(JsonSerializer.SerializeToUtf8Bytes(new Message("paired"), Protocol.Default.Message));
         }
     });
 
     public Task RejectAsync(string code)
     {
-        lock (gate) Disconnect(FindPending(code).Peer, "主机已拒绝配对");
+        lock (gate) Disconnect(FindPending(code).Peer, Error("主机已拒绝配对"));
         return Task.CompletedTask;
     }
 
-    private (Peer Peer, byte[] Hash) FindPending(string code)
+    private (Peer Peer, PendingRequest Pending) FindPending(string code)
     {
         foreach (var peer in peers)
-            if (peer.Pending is { } request && request.Code == code)
-                return (peer, request.Hash);
+            if (peer.Pending is { } pending && pending.Request.Code == code)
+                return (peer, pending);
         throw new InvalidOperationException("没有对应的配对请求");
     }
 
-    public Task UnpairAsync() => Task.Run(() =>
+    public Task RenameAsync(string id, string name) => Task.Run(() =>
+    {
+        lock (gate) identity.Rename(id, name);
+    });
+
+    public Task UnpairAsync(string id) => Task.Run(() =>
     {
         lock (gate)
         {
-            identity.Unpair();
-            DisconnectTablet("主机已取消配对");
+            identity.Unpair(id);
+            foreach (var peer in peers.Where(p => p.DisplayId == id).ToArray())
+                Disconnect(peer, Revoked);
         }
     });
 
-    public Task CloseUsbAsync()
+    public void SetUsbEnabled(bool enabled)
     {
         lock (gate)
         {
+            usbEnabled = enabled;
+            if (enabled) return;
             foreach (var peer in peers.Where(p => p.Usb).ToArray())
                 Disconnect(peer);
         }
-        return Task.CompletedTask;
     }
 
     public void Publish(Metrics sample, Codex? codex)
@@ -140,12 +154,17 @@ internal sealed class NookServer : IAsyncDisposable
             context.RequestAborted, app.Lifetime.ApplicationStopping);
         var address = context.Connection.RemoteIpAddress;
         using var peer = new Peer(socket, address != null && IPAddress.IsLoopback(address));
-        lock (gate) peers.Add(peer);
+        lock (gate)
+        {
+            // An existing reverse port may belong to another process and survive USB pause.
+            if (peer.Usb && !usbEnabled) return;
+            peers.Add(peer);
+        }
         using var expiry = peer.Deadline.Token.Register(() =>
         {
             lock (gate)
             {
-                if (!peer.Active) Disconnect(peer, "配对请求已过期");
+                if (!peer.Active) Disconnect(peer, Error("配对请求已过期"));
             }
         });
 
@@ -159,7 +178,9 @@ internal sealed class NookServer : IAsyncDisposable
             }
             finally
             {
-                lifetime.Cancel();
+                // Cancelling a pending receive aborts the socket and can discard the final
+                // revocation frame. Let the client respond to Close before timing out.
+                lifetime.CancelAfter(TimeSpan.FromSeconds(5));
                 await read;
             }
         }
@@ -179,7 +200,7 @@ internal sealed class NookServer : IAsyncDisposable
 
     private async Task ReceiveAsync(Peer peer, CancellationToken token)
     {
-        string? error = null;
+        byte[]? final = null;
         try
         {
             var request = await Protocol.ReadRequestAsync(peer.Socket, token);
@@ -188,19 +209,24 @@ internal sealed class NookServer : IAsyncDisposable
             {
                 if (!peers.Contains(peer)) return;
                 var hash = SHA256.HashData(Encoding.UTF8.GetBytes(request.Token));
+                var grant = identity.Find(hash);
                 if (request.Type == "auth")
                 {
-                    if (!identity.Accepts(hash))
-                        throw new InvalidDataException("请重新配对");
-                    peer.Activate();
+                    if (grant == null)
+                    {
+                        Disconnect(peer, Revoked);
+                        return;
+                    }
+                    identity.UpdateModel(grant, request.Model);
+                    peer.Activate(grant.Id);
                 }
                 else
                 {
                     var digest = SHA256.HashData(Encoding.UTF8.GetBytes(HostId + request.Token));
                     string code = Convert.ToHexStringLower(digest.AsSpan(0, 4));
-                    if (peers.Any(p => p.Pending?.Code == code))
+                    if (grant != null || peers.Any(p => p.Pending?.Request.Code == code))
                         throw new InvalidDataException("重复的配对请求");
-                    peer.Pending = new PendingRequest(code, hash);
+                    peer.Pending = new PendingRequest(new PairingRequest(code, request.Model), hash);
                     peer.Deadline.CancelAfter(TimeSpan.FromMinutes(2));
                 }
             }
@@ -208,31 +234,32 @@ internal sealed class NookServer : IAsyncDisposable
             // Keep receiving to process ping and cancellation while the user compares codes.
             var next = await peer.Socket.ReceiveAsync(new byte[1].AsMemory(), token);
             if (next.MessageType != WebSocketMessageType.Close)
-                error = "已完成握手，不再接受客户端消息";
+                final = Error("已完成握手，不再接受客户端消息");
         }
         catch (JsonException)
         {
-            error = "无法解析配对消息";
+            final = Error("无法解析配对消息");
         }
         catch (InvalidDataException exception)
         {
-            error = exception.Message;
+            final = Error(exception.Message);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            final = Error("主机无法更新设备信息");
         }
         finally
         {
-            lock (gate) Disconnect(peer, error);
+            lock (gate) Disconnect(peer, final);
         }
     }
 
-    private void DisconnectTablet(string reason)
-    {
-        foreach (var peer in peers.Where(p => p.Active).ToArray())
-            Disconnect(peer, reason);
-    }
+    private static byte[] Error(string reason) =>
+        JsonSerializer.SerializeToUtf8Bytes(new Failure(reason), Protocol.Default.Failure);
 
-    private void Disconnect(Peer peer, string? reason = null)
+    private void Disconnect(Peer peer, byte[]? final = null)
     {
-        if (peers.Remove(peer)) peer.Complete(reason);
+        if (peers.Remove(peer)) peer.Complete(final);
     }
 
     public async ValueTask DisposeAsync()
@@ -248,24 +275,25 @@ internal sealed class NookServer : IAsyncDisposable
         }
     }
 
-    private sealed record PendingRequest(string Code, byte[] Hash);
+    private sealed record PendingRequest(PairingRequest Request, byte[] Hash);
 
     private sealed class Peer(WebSocket socket, bool usb) : IDisposable
     {
         // One writer per socket. A blocked client must not accumulate snapshots or stall others.
         private readonly Channel<byte[]> messages = Channel.CreateBounded<byte[]>(2);
-        private volatile string? rejection;
+        private volatile byte[]? final;
         public WebSocket Socket => socket;
         public bool Usb => usb;
-        public bool Active { get; private set; }
+        public string? DisplayId { get; private set; }
+        public bool Active => DisplayId != null;
         public PendingRequest? Pending { get; set; }
         public CancellationTokenSource Deadline { get; } = new(TimeSpan.FromMinutes(3));
 
-        public void Activate()
+        public void Activate(string displayId)
         {
             Deadline.CancelAfter(Timeout.Infinite);
             Pending = null;
-            Active = true;
+            DisplayId = displayId;
         }
 
         public void Queue(byte[] message)
@@ -273,9 +301,9 @@ internal sealed class NookServer : IAsyncDisposable
             if (!messages.Writer.TryWrite(message)) socket.Abort();
         }
 
-        public void Complete(string? reason)
+        public void Complete(byte[]? lastFrame)
         {
-            rejection = reason;
+            final = lastFrame;
             messages.Writer.TryComplete();
         }
 
@@ -283,14 +311,11 @@ internal sealed class NookServer : IAsyncDisposable
         {
             await foreach (var frame in messages.Reader.ReadAllAsync(token))
             {
-                if (rejection != null) break;
+                if (final != null) break;
                 await socket.SendAsync(frame.AsMemory(), WebSocketMessageType.Text, true, token);
             }
-            if (rejection != null)
-            {
-                byte[] frame = JsonSerializer.SerializeToUtf8Bytes(new Failure(rejection), Protocol.Default.Failure);
-                await socket.SendAsync(frame.AsMemory(), WebSocketMessageType.Text, true, token);
-            }
+            if (final != null)
+                await socket.SendAsync(final.AsMemory(), WebSocketMessageType.Text, true, token);
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, token);
         }
 

@@ -1,33 +1,45 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Nook.Core;
+
+internal sealed record DisplayGrant(string Id, byte[] Hash, string Model, string? Alias)
+{
+    public static bool ValidModel(string value) => ValidLabel(value, 128);
+    public static bool ValidAlias(string value) => ValidLabel(value, DisplayStatus.MaxNameLength);
+
+    private static bool ValidLabel(string value, int limit) =>
+        value.Length > 0 && value.Length <= limit && value == value.Trim() &&
+        !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029');
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(DisplayGrant[]))]
+internal partial class GrantJson : JsonSerializerContext;
 
 internal sealed class ServerIdentity : IDisposable
 {
     private const string HostName = "nook.local";
     private readonly string authorizationFile;
-    private byte[]? tabletHash;
+    private DisplayGrant[] grants;
 
     public X509Certificate2 Certificate { get; }
     public string HostId { get; }
-    public bool Paired => tabletHash != null;
+    public IReadOnlyList<DisplayGrant> Grants => grants;
 
     public ServerIdentity(string directory)
     {
-        authorizationFile = Path.Combine(directory, "tablet.sha256");
-        if (File.Exists(authorizationFile))
-        {
-            tabletHash = File.ReadAllBytes(authorizationFile);
-            if (tabletHash.Length != SHA256.HashSizeInBytes)
-                throw new InvalidDataException("本地配对记录无效");
-        }
+        authorizationFile = Path.Combine(directory, "displays.json");
+        grants = File.Exists(authorizationFile) ? ReadGrants(authorizationFile) : [];
 
         string file = Path.Combine(directory, "identity.pfx");
         if (!File.Exists(file))
         {
-            if (Paired)
+            if (grants.Length != 0)
                 throw new InvalidDataException("已配对的主机缺少证书，无法确认原有身份");
             CreateCertificate(file);
         }
@@ -45,19 +57,68 @@ internal sealed class ServerIdentity : IDisposable
         HostId = Convert.ToHexStringLower(Certificate.GetCertHash(HashAlgorithmName.SHA256));
     }
 
-    public bool Accepts(byte[] hash) =>
-        tabletHash != null && CryptographicOperations.FixedTimeEquals(tabletHash, hash);
-
-    public void Pair(byte[] hash)
+    private static DisplayGrant[] ReadGrants(string path)
     {
-        WritePrivateFile(authorizationFile, hash, overwrite: true);
-        tabletHash = hash;
+        var records = JsonSerializer.Deserialize(File.ReadAllBytes(path), GrantJson.Default.DisplayGrantArray)
+            ?? throw new InvalidDataException("本地配对列表无效");
+        var ids = new HashSet<string>();
+        var hashes = new HashSet<string>();
+        foreach (var record in records)
+        {
+            if (record == null || record.Id.Length != 8 ||
+                record.Id.AsSpan().ContainsAnyExcept("0123456789abcdef") || !ids.Add(record.Id) ||
+                record.Hash.Length != SHA256.HashSizeInBytes || !hashes.Add(Convert.ToHexString(record.Hash)) ||
+                !DisplayGrant.ValidModel(record.Model) ||
+                record.Alias != null && !DisplayGrant.ValidAlias(record.Alias))
+                throw new InvalidDataException("本地配对记录无效或重复");
+        }
+        return records;
     }
 
-    public void Unpair()
+    public DisplayGrant? Find(byte[] hash) =>
+        grants.FirstOrDefault(g => CryptographicOperations.FixedTimeEquals(g.Hash, hash));
+
+    public string Pair(byte[] hash, string model)
     {
-        File.Delete(authorizationFile);
-        tabletHash = null;
+        string id;
+        do id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
+        while (grants.Any(g => g.Id == id));
+        Save([.. grants, new DisplayGrant(id, hash, model, null)]);
+        return id;
+    }
+
+    public void Rename(string id, string name)
+    {
+        string? alias = name.Length == 0 ? null : name.Trim();
+        if (alias != null && !DisplayGrant.ValidAlias(alias))
+            throw new InvalidOperationException($"名称应为 1 至 {DisplayStatus.MaxNameLength} 个字符，不能包含控制字符");
+        var grant = RequireGrant(id);
+        Replace(grant with { Alias = alias });
+    }
+
+    public void UpdateModel(DisplayGrant grant, string model)
+    {
+        if (grant.Model != model) Replace(grant with { Model = model });
+    }
+
+    private DisplayGrant RequireGrant(string id) => grants.FirstOrDefault(g => g.Id == id)
+        ?? throw new InvalidOperationException("未找到指定的显示设备");
+
+    private void Replace(DisplayGrant updated) =>
+        Save(grants.Select(g => g.Id == updated.Id ? updated : g).ToArray());
+
+    public void Unpair(string id)
+    {
+        var grant = RequireGrant(id);
+        Save(grants.Where(g => g != grant).ToArray());
+    }
+
+    private void Save(DisplayGrant[] updated)
+    {
+        // Only publish the new authorizations after the atomic replacement succeeds.
+        var data = JsonSerializer.SerializeToUtf8Bytes(updated, GrantJson.Default.DisplayGrantArray);
+        WritePrivateFile(authorizationFile, data, overwrite: true);
+        grants = updated;
     }
 
     private static void CreateCertificate(string file)
