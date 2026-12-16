@@ -15,7 +15,7 @@ flowchart TD
     B --> G
 ```
 
-当前构建版本为 **v0.1.0**，正在实施 v0.2 的[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)。下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
+当前构建版本为 **v0.1.0**，v0.2 的[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)和[多订阅用量](../.agents/notes/proposed/usage-sources.md#验收记录)分别跟踪验收。下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
 
 | 阶段 | 计划交付 | 如何判断完成 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ flowchart TD
 
 ### 跨端改动的先后关系
 
-v0.2 已实现独立授权、逐台管理和多路 USB。两端统一使用[协议 v2](PROTOCOL.md)，每次配对创建独立凭据，手机型号和本机别名只用于展示。缺设备或网络条件的项目按[待补验清单](../.agents/notes/proposed/multi-display.md#待补验)跟踪，继续推进可独立验证的提案。每秒完整快照及按机型传输 Magpie 的规则暂时不变。下一份提案再明确多订阅的数据可见范围、首帧和更新规则。涉及不兼容变更时同步替换两端读写入口，不给旧字段保留回退路径。
+v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独立凭据，手机型号和本机别名只用于展示。缺设备或网络条件的项目按[待补验清单](../.agents/notes/proposed/multi-display.md#待补验)跟踪，继续推进可独立验证的提案。两端统一使用[协议 v3](PROTOCOL.md)，每秒发送完整快照，按这台电脑配置的共享范围提供 Magpie 摘要。涉及不兼容变更时同步替换两端读写入口，不给旧字段保留回退路径。
 
 实施时同步复核[验收矩阵](ACCEPTANCE.md#验收矩阵)。v0.2 重点核对 A2、A4、C1–C3、E1、E2 的授权、通道与机型条件，v0.3–v0.4 复核 A1、B1、B2、D1–D3 的布局和联动，v0.5 复核 E1、E2 的管理入口与生命周期。后续目标在各提案中，当前版本继续按现行契约验收。
 
@@ -53,7 +53,7 @@ v0.2 已实现独立授权、逐台管理和多路 USB。两端统一使用[协�
 | 变更方向 | 从哪里开始 | 对应验收 |
 | --- | --- | --- |
 | 主机采样与显示事件 | [PlatformMonitor](../host/Nook.Core/Platforms/PlatformMonitor.cs) 负责差分与事件，各系统接口在同级目录 | A3、D2、E2 |
-| Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 读取订阅窗口和今日用量。平板的 [CodexPanel](../android/app/src/main/java/com/yakun/nook/ui/CodexPanel.kt) 展示摘要 | A4 |
+| Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 按[本机设置](../host/Nook.Core/UsageSharing.cs)读取订阅窗口和今日用量。[AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4 |
 | 配对、USB 与 Wi-Fi | [NookServer](../host/Nook.Core/Network/NookServer.cs)、[UsbBridge](../host/Nook.Core/UsbBridge.cs)、[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) | A2、C1、C3 |
 | 主机端生命周期 | [Agent](../host/Nook.Core/Agent.cs) 由 [桌面版](../host/Nook.Desktop/App.cs) 和 [命令行版](../host/Nook.Agent/Program.cs) 共用 | A1、A5、E1、E2 |
 | 平板显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |

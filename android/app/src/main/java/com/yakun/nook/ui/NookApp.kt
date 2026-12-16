@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.yakun.nook.AiChoice
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
 import kotlinx.coroutines.delay
@@ -41,6 +42,7 @@ internal enum class Page { Dashboard, Settings, Pair }
 fun NookApp(
     state: DashboardState,
     onSelect: (String) -> Unit,
+    onSelectAi: (String, AiChoice) -> Unit,
     onTheme: (String) -> Unit,
     onFollow: (Boolean) -> Unit,
     onPair: (String) -> Unit,
@@ -88,10 +90,10 @@ fun NookApp(
                 )
                 when (visible) {
                     Page.Dashboard -> key(ids) {
-                        if (ids.size == 1) {
-                            HostPage(state.hosts.single(), now)
-                        } else {
-                            HostPager(state.hosts, ids, ids.indexOf(state.selectedId), now, onSelect)
+                        HostPager(state.hosts, ids, ids.indexOf(state.selectedId), onSelect) { host ->
+                            HostPage(host, now, state.aiChoices[host.id] ?: AiChoice()) {
+                                onSelectAi(host.id, it)
+                            }
                         }
                     }
                     Page.Settings -> Settings(
@@ -115,10 +117,14 @@ private fun HostPager(
     hosts: List<Host>,
     ids: List<String>,
     selected: Int,
-    now: Long,
     onSelect: (String) -> Unit,
+    content: @Composable (Host) -> Unit,
 ) {
     val count = ids.size
+    if (count == 1) {
+        content(hosts.single())
+        return
+    }
     val pager = rememberPagerState(initialPage = selected, pageCount = { count })
     val pageKey = remember(ids) { ids::get }
     LaunchedEffect(pager, selected) {
@@ -133,12 +139,12 @@ private fun HostPager(
         key = pageKey,
         verticalAlignment = Alignment.Top,
     ) { index ->
-        HostPage(hosts[index], now)
+        content(hosts[index])
     }
 }
 
 @Composable
-private fun HostPage(host: Host, now: Long) {
+private fun HostPage(host: Host, now: Long, choice: AiChoice, onSelectAi: (AiChoice) -> Unit) {
     val style = LocalStyle.current
     Row(
         Modifier.fillMaxHeight(if (style.wallpaper == null) 1f else 0.7f)
@@ -146,11 +152,11 @@ private fun HostPage(host: Host, now: Long) {
             .padding(top = if (style.showGuides) 14.dp else 8.dp, bottom = if (style.showGuides) 28.dp else 0.dp),
     ) {
         Metrics(host.history, Modifier.weight(0.62f).fillMaxHeight())
-        if (host.isMini) {
+        host.ai?.let { ai ->
             Spacer(Modifier.width(23.dp))
             if (style.showGuides) VerticalDivider(color = style.colors.outline)
             Spacer(Modifier.width(23.dp))
-            CodexPanel(host.codex, now, Modifier.weight(0.38f).fillMaxHeight())
+            AiPanel(ai, now, choice, onSelectAi, Modifier.weight(0.38f).fillMaxHeight())
         }
     }
 }

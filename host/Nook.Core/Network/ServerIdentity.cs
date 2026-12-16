@@ -117,7 +117,7 @@ internal sealed class ServerIdentity : IDisposable
     {
         // Only publish the new authorizations after the atomic replacement succeeds.
         var data = JsonSerializer.SerializeToUtf8Bytes(updated, GrantJson.Default.DisplayGrantArray);
-        WritePrivateFile(authorizationFile, data, overwrite: true);
+        PrivateFile.Write(authorizationFile, data, overwrite: true);
         grants = updated;
     }
 
@@ -138,30 +138,11 @@ internal sealed class ServerIdentity : IDisposable
         byte[] pfx = certificate.Export(X509ContentType.Pfx, string.Empty);
         try
         {
-            WritePrivateFile(file, pfx, overwrite: false);
+            PrivateFile.Write(file, pfx, overwrite: false);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(pfx);
-        }
-    }
-
-    private static void WritePrivateFile(string file, byte[] contents, bool overwrite)
-    {
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-
-        string temporary = file + "." + Path.GetRandomFileName();
-        try
-        {
-            using (var stream = new FileStream(temporary, options))
-                stream.Write(contents);
-            File.Move(temporary, file, overwrite);
-        }
-        finally
-        {
-            File.Delete(temporary);
         }
     }
 

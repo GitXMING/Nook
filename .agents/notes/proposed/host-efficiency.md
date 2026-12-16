@@ -1,15 +1,15 @@
 # 主机轻量化与 WebSocket 推送
 
-**状态**　保留 WebSocket 长连接。下文以多屏授权和协议 v2 为起点，空闲降频、分频推送等优化仍在规划中，未实施、未验收。
+**状态**　保留 WebSocket 长连接。下文以多屏授权和协议 v3 为起点，空闲降频、分频推送等优化仍在规划中，未实施、未验收。
 
-[开发路线](../../../docs/DEVELOPMENT.md) · [现行协议 v2](../../../docs/PROTOCOL.md) · [主机测量口径](../../../docs/ACCEPTANCE.md#主机资源与通信)
+[开发路线](../../../docs/DEVELOPMENT.md) · [现行协议 v3](../../../docs/PROTOCOL.md) · [主机测量口径](../../../docs/ACCEPTANCE.md#主机资源与通信)
 
 ```mermaid
 flowchart TD
     A["Agent.SampleAsync · 每秒"] --> B["PlatformMonitor.Sample"]
     B -->|"显示器状态变化"| E["NookServer.Screen"]
     B -->|"采样成功"| C["NookServer.Publish · 编码完整快照"]
-    M["仅 Mac mini · Agent.UpdateUsageAsync"] -->|"每分钟刷新"| K["最近一次 Magpie 摘要"]
+    M["开启共享 · Agent.UpdateUsageAsync"] -->|"每分钟刷新"| K["最近一次 Magpie 摘要"]
     K -.->|"随机器指标发送"| C
     C --> D["NookServer.Broadcast"]
     E --> D
@@ -51,14 +51,14 @@ flowchart TD
 | 显示器亮灭 | 只发实时事件，不补发。由显示设备自行判断是否联动 |
 | 心跳 | 单独维护连接存活。心跳成功不能证明某项数据仍在采集 |
 
-**协议变更点**　v2 的 [HostConnections.update](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 按采样时间丢弃旧帧，[readSnapshot](../../../android/app/src/main/java/com/yakun/nook/connection/Protocol.kt) 在 Mac mini 上要求完整的 `codex`。不能直接省略字段，也不能把独立的 AI 更新套用到机器采样的时间戳上。实施前确定全量与局部更新的顺序、数据清除语义和通道切换规则，保证新连接能重建状态，旧连接迟到的数据不能覆盖它。保留 `revoked` 的逐设备撤销语义，停止向被撤销设备的全部通道推送。
+**协议变更点**　v3 的 [HostConnections.update](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 按采样时间丢弃旧帧，[readSnapshot](../../../android/app/src/main/java/com/yakun/nook/connection/Protocol.kt) 要求每份快照显式提供 `ai`，未启用时为 `null`。不能直接省略字段，也不能把独立的 AI 更新套用到机器采样的时间戳上。实施前确定全量与局部更新的顺序、数据清除语义和通道切换规则，保证新连接能重建状态，旧连接迟到的数据不能覆盖它。保留 `revoked` 的逐设备撤销语义，停止向被撤销设备的全部通道推送。
 
 **发送队列**　当前 [Peer.Queue](../../../host/Nook.Core/Network/NookServer.cs) 最多容纳两条待发消息，写入失败会中止该连接。若把首份状态拆成机器指标、额度、用量三帧连续入队，前两帧尚未取出时第三帧就会失败。首份状态优先合并发送。分频后要核对多项数据同时变化、屏幕事件到达时的发送顺序和慢连接表现。
 
 ## 由测量决定的两项优化
 
 - **双通道**　先保留 USB 优先、Wi-Fi 随时接管。若双份流量代价显著，再比较备用通道降频与保持完整推送。降频要解决 [5 秒无新快照即过期](../../../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 的冲突，并记录拔线到新数据可见的时间。
-- **按需订阅**　若无关数据占用明显，由显示端合并所有组件的需求，按设备订阅机器指标、额度或用量。v2 握手后不接受业务请求。纯 AI 看板可能长时间没有数值变化，须能区分「读取成功但数值未变」「采集停止」「连接断开」。实施前确定各类数据的有效期、最近成功读取时间和重新同步条件。订阅不能扩大主机授权。
+- **按需订阅**　若无关数据占用明显，由显示端合并所有组件的需求，按设备订阅机器指标、额度或用量。v3 握手后不接受业务请求。纯 AI 看板可能长时间没有数值变化，须能区分「读取成功但数值未变」「采集停止」「连接断开」。实施前确定各类数据的有效期、最近成功读取时间和重新同步条件。订阅不能扩大主机授权。
 
 ## 验收依据
 

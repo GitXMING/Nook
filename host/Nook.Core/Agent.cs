@@ -17,7 +17,11 @@ public sealed class Agent : IAsyncDisposable
     private MdnsAdvertiser? advertiser;
     private int networkChanged = 1;
     private readonly List<Task> workers = [];
-    private volatile Codex? codex;
+    private readonly Lock usageGate = new();
+    private readonly SemaphoreSlim sharingChanged = new(0, 1);
+    private string? sharingFile;
+    private UsageSharing sharing = UsageSharing.Off;
+    private AiSummary? usage;
     private volatile string discovery = "正在启动局域网发现";
     private volatile string sampleText = "采集中";
     private volatile string usbStatus = "检查 USB 设备";
@@ -29,17 +33,16 @@ public sealed class Agent : IAsyncDisposable
     {
         get
         {
-            var usage = codex;
-            string? summary = usage == null ? null :
-                $"Magpie · {(usage.Accounts == null ? "额度不可用" : "额度已同步")} · " +
-                (usage.Today == null ? "总用量不可用" : $"今日 {usage.Today.TotalTokens:N0} Token");
+            UsageSharing settings;
+            AiSummary? summary;
+            lock (usageGate) (settings, summary) = (sharing, usage);
             var (displays, pending) = Server.Connections();
             int online = displays.Count(display => display.Channels > 0);
             int channels = displays.Sum(display => display.Channels);
             string service = $"已配对 {displays.Length} 台 · 在线 {online} 台 · {channels} 条通道";
             var name = monitor?.Name ?? throw new InvalidOperationException("主机尚未启动");
             return new(name, service, discovery, usbStatus, Server.UsbEnabled, sampleText,
-                summary, displays, pending, error);
+                summary?.Status() ?? "Magpie · 未共享", settings, displays, pending, error);
         }
     }
 
@@ -61,16 +64,14 @@ public sealed class Agent : IAsyncDisposable
         }
 
         monitor = new PlatformMonitor();
-        server = new NookServer(directory, monitor.Name, monitor.IsMini);
+        server = new NookServer(directory, monitor.Name);
+        sharingFile = Path.Combine(directory, "sharing.json");
+        ApplySharing(UsageSharing.Load(sharingFile));
         await server.StartAsync(token).ConfigureAwait(false);
         monitor.ScreenChanged += server.Screen;
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         var stopping = lifetime.Token;
-        if (monitor.IsMini)
-        {
-            codex = new(null, null);
-            workers.Add(Task.Run(() => UpdateUsageAsync(stopping)));
-        }
+        workers.Add(Task.Run(() => UpdateUsageAsync(stopping)));
         workers.Add(Task.Run(() => SampleAsync(monitor, stopping)));
         workers.Add(Task.Run(() => MaintainConnectionsAsync(stopping)));
         workers.Add(Task.Run(() => LocalControl.ListenAsync(this, stopping)));
@@ -88,7 +89,7 @@ public sealed class Agent : IAsyncDisposable
             try
             {
                 var sample = platform.Sample();
-                Server.Publish(sample, codex);
+                lock (usageGate) Server.Publish(sample, usage);
                 string cpu = sample.Cpu is { } value ? $"{value:F0}%" : "采集中";
                 sampleText = $"CPU {cpu} · 内存 {sample.MemoryUsed / 1073741824d:F1} GB" +
                     (platform.CanWatchDisplay ? "" : " · 无屏幕事件");
@@ -102,14 +103,67 @@ public sealed class Agent : IAsyncDisposable
         } while (await timer.WaitForNextTickAsync(token));
     }
 
+    public async Task<SubscriptionOption[]> ListAccountsAsync()
+    {
+        using var magpie = new Magpie(Server.HostId);
+        return await magpie.ListAccountsAsync(lifetime.Token).ConfigureAwait(false);
+    }
+
+    public async Task SetSharingAsync(UsageSharing value, UsageSharing? expected = null)
+    {
+        value.Validate();
+        UsageSharing current;
+        lock (usageGate) current = sharing;
+        var added = value.Accounts.Except(current.Accounts).ToArray();
+        if (added.Length > 0)
+        {
+            var accounts = await ListAccountsAsync().ConfigureAwait(false);
+            if (added.Except(accounts.Select(a => a.Id)).Any())
+                throw new InvalidOperationException("找不到所选订阅，请刷新订阅列表");
+        }
+        lock (usageGate)
+        {
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(expected ?? current, sharing))
+                throw new InvalidOperationException("共享设置已更改，请重新查看后再保存");
+            value.Save(sharingFile ?? throw new InvalidOperationException("主机尚未启动"));
+            ApplySharing(value);
+            if (sharingChanged.CurrentCount == 0) sharingChanged.Release();
+        }
+    }
+
+    private void ApplySharing(UsageSharing value)
+    {
+        sharing = value;
+        usage = value.Enabled ? new("Magpie", null, value.Total, value.Providers,
+            value.Accounts.Length > 0, null, null, null) : null;
+    }
+
     private async Task UpdateUsageAsync(CancellationToken token)
     {
-        using var magpie = new Magpie();
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        do
+        using var magpie = new Magpie(Server.HostId);
+        while (true)
         {
-            codex = await magpie.ReadAsync(token);
-        } while (await timer.WaitForNextTickAsync(token));
+            UsageSharing current;
+            lock (usageGate)
+            {
+                // Coalesce edits made during the previous read into one fresh request.
+                sharingChanged.Wait(0);
+                current = sharing;
+            }
+            if (!current.Enabled)
+            {
+                await sharingChanged.WaitAsync(token);
+                continue;
+            }
+            var result = await magpie.ReadAsync(current, token);
+            lock (usageGate)
+            {
+                if (!ReferenceEquals(current, sharing)) continue;
+                usage = result;
+            }
+            await sharingChanged.WaitAsync(TimeSpan.FromMinutes(1), token);
+        }
     }
 
     private void OnNetworkChanged(object? sender, EventArgs e) => Interlocked.Exchange(ref networkChanged, 1);
@@ -213,7 +267,11 @@ public sealed class Agent : IAsyncDisposable
             finally
             {
                 usbLock.Dispose();
-                lifetime.Dispose();
+                lock (usageGate)
+                {
+                    sharingChanged.Dispose();
+                    lifetime.Dispose();
+                }
                 ownership?.Dispose();
             }
         }

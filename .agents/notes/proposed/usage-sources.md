@@ -1,35 +1,35 @@
 # 任意主机的 AI 用量与订阅额度
 
-**状态**　方向已确认，仅作规划，未实施、未验收。见[开发路线](../../../docs/DEVELOPMENT.md)。
+**状态**　多平台共用一套采集和授权逻辑，按[验收记录](#验收记录)分别跟踪实机进度。见[开发路线](../../../docs/DEVELOPMENT.md)。
 
 ```mermaid
 flowchart TD
-    A["现状 · Agent.StartAsync"] --> B{"PlatformMonitor.IsMini"}
-    B -->|是| C["Agent.UpdateUsageAsync · Codex 额度与全部用量"]
-    C --> D["Snapshot.Codex → readSnapshot(isMini) → CodexPanel"]
-    B -->|否| E["HostPage 只显示机器指标"]
-    F["目标 · 每台电脑独立决定是否启用数据源"] -->|启用| G["Nook.Core 读取本机摘要"]
-    F -->|未启用| H["不采集用量，默认布局只显示机器指标"]
-    G --> I["HostConnections 按主机保存额度、总量和分项"]
-    I --> J["各屏展示所选电脑的数据"]
+    A["Agent.SetSharingAsync · 保存本机共享项"] --> B{"UsageSharing.Enabled"}
+    B -->|否| C["停止采集 · 每秒发送 ai: null"]
+    B -->|是| D["Agent.UpdateUsageAsync · 更新本机摘要"]
+    D -->|允许的订阅编号| E["Magpie · 读取额度缓存并按编号过滤"]
+    D -->|总量或分项| F["Magpie · 只读取一份今日汇总"]
+    E --> G["NookServer.Publish · 共享完整快照"]
+    F --> G
+    G --> H["HostConnections · 按 hostId 保存摘要"]
+    H --> I["AiPanel · 选择订阅和服务商"]
+    C --> J["HostPage · 机器指标铺满"]
 ```
 
 ## v0.2 · 让数据源决定展示内容
 
-Magpie 是统计数据源，服务商由上游的 `provider` 字段区分。当前 `Magpie.ReadAccounts` 只保留 `codex` 的额度，今日用量则包含所有服务商。目标是在 macOS、Windows、Linux 上都能从所选电脑的本机 Magpie 读取数据。每轮只读一次额度缓存和一次今日请求汇总，多屏共享结果。用户可以在平板并排看多个订阅的额度，在手机只看其中一个。切换电脑时，账号选择、用量和更新时间都跟随各自的主机记录。
-
-v0.2 先通过现有本机管理入口启用 Magpie，明确允许下发的摘要。是否共享全机总量、服务商分项和各订阅额度分别决定。只授权某个订阅时，不能同时下发包含其他订阅的全机统计。显示端在授权范围内选择展示内容。
-
-只去掉 [Agent](../../../host/Nook.Core/Agent.cs) 的机型判断，其他电脑发来的摘要仍会被 [readSnapshot](../../../android/app/src/main/java/com/yakun/nook/connection/Protocol.kt) 忽略。[PairingStore](../../../android/app/src/main/java/com/yakun/nook/connection/PairingStore.kt) 还会保存和读回 `mini`。实施时同时调整两端模型、[协议](../../../docs/PROTOCOL.md)、配对存储、看板和本机状态展示，移除用 `hello.kind` 判断数据源的逻辑。旧配对记录如何升级须在改动前确定。
+1. **电脑决定共享范围**　默认关闭。在托盘、管理窗口或[本机命令行](../../../README.md#本机管理)分别选择今日总量、服务商分项和可分享额度的订阅。授权作用于这台电脑配对的所有屏幕。只允许单个订阅时，其他订阅和全机用量均不下发。
+2. **每台电脑集中采集**　[Agent](../../../host/Nook.Core/Agent.cs) 每分钟刷新所需的摘要，修改设置时先清除旧值，再按新范围读取。上轮查询即使晚到也不能重新发布已取消的内容。新增屏幕不会增加采集任务。
+3. **各屏独立展示**　[协议](../../../docs/PROTOCOL.md#ai-摘要)直接传递可空的 `ai`。切换电脑时，订阅选择、额度、用量和更新时间跟随所选电脑。[PairingStore](../../../android/app/src/main/java/com/yakun/nook/connection/PairingStore.kt) 保留现有加密容器、证书身份和凭据，移除机型字段的读写。无需迁移分支。
 
 ### Magpie 的统计口径
 
-以下依据上游 v0.1.6501。当前 [Magpie.cs](../../../host/Nook.Core/Magpie.cs) 只读取用户目录下的 `.config/magpie/gateway.json`。扩展到其他主机时，按[上游规则](https://github.com/yetone/magpie/blob/v0.1.6501/internal/appdir/appdir.go#L265-L275)核对便携目录、`XDG_CONFIG_HOME` 和默认目录。只访问本机回环地址。
+已核对上游 v0.1.6501 与本机 v0.1.6618 的相关字段。[Magpie.cs](../../../host/Nook.Core/Magpie.cs) 只访问本机回环地址。依据[上游配置目录](https://github.com/yetone/magpie/blob/v0.1.6618/internal/appdir/appdir.go#L265-L275)使用 `XDG_CONFIG_HOME` 或默认目录。便携实例的目录取决于 Magpie 安装位置，启动 Nook 时通过 `NOOK_MAGPIE_CONFIG` 指定其 `gateway.json` 的绝对路径。
 
 | 看板内容 | 取数与边界 |
 | --- | --- |
 | 订阅额度 | 从[额度缓存](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3301-L3335)按服务商、匿名账号分别展示实际返回的窗口、剩余比例、读取时间和可用的重置时间。不同窗口的百分比不相加。 |
-| 今日总用量 | 沿用[现有计算口径](../../../docs/PRODUCT.md#codex-额度与今日总用量)，取[今日请求汇总](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3559-L3578)的输入、输出、缓存读写和调用次数。覆盖全部渠道、服务商和 Agent，切换账号或筛选展示项不改变总量。 |
+| 今日总用量 | 沿用[现有计算口径](../../../docs/PRODUCT.md#订阅额度与今日用量)，取[今日请求汇总](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3559-L3578)的输入、输出、缓存读写和调用次数。覆盖全部渠道、服务商和 Agent，切换账号或筛选展示项不改变总量。 |
 | 服务商分项 | 同一响应的 [`by`](https://github.com/yetone/magpie/blob/v0.1.6501/internal/usageapi/usageapi.go#L601-L610) 已有 [`provider` 分组](https://github.com/yetone/magpie/blob/v0.1.6501/internal/usage/ledger.go#L1177-L1182)，直接读取各组汇总。服务商用量不能归给某个订阅账号。 |
 
 Magpie 的[账本可能含其他电脑同步来的请求](https://github.com/yetone/magpie/blob/v0.1.6501/internal/usage/request_page.go#L65-L70)。总量按所选电脑的 Magpie 账本标注。多个来源或多台电脑覆盖同一批请求时，直接求和会重复计数，先分开展示。
@@ -44,4 +44,17 @@ Magpie 的[账本可能含其他电脑同步来的请求](https://github.com/yet
 
 - 在 macOS、Windows、Linux 分别核对启用、未启用和启用后读取失败的展示。分别记录实机结果。额度或用量读取失败只影响对应区域，空列表、不可用与真实零值能区分，机器曲线继续更新。
 - 对照上游核验多服务商、多账号和多窗口。两屏切换账号互不影响，切换主机后不残留上一台的读数。多屏和多组件共用[主机采集](host-efficiency.md)，读取次数不随屏数增加。
-- 桌面与命令行读到同一份配置，未获准的订阅不下发。实施时同步修订[验收矩阵](../../../docs/ACCEPTANCE.md#验收矩阵)中按机型限定的 A4、C2、E2。
+- 桌面与命令行读到同一份配置，未获准的订阅不下发。按[验收矩阵](../../../docs/ACCEPTANCE.md#验收矩阵)核对 A4、C2、E2。
+
+## 验收记录
+
+2026-12-16，Nook 0.1.0，协议 v3。Windows x64 桌面版和命令行版使用 Native AOT 发布包，本机 Magpie 0.1.6618。小米 14 使用 Android 16、Debug 包、USB 和 2670 × 1200 横屏（480 dpi）。按共享设置变化、下一份快照和进程重启核对，无长时间性能结论。
+
+| 项目 | 结果 | 证据与边界 |
+| --- | --- | --- |
+| 构建 | 通过 | 主机 Release 构建 0 警告、0 错误，两入口完成 Windows x64 Native AOT 发布。Android Debug、Release 和 lintDebug 通过，0 错误、8 条既有警告 |
+| 共享范围 | 通过 | 通过本机管理命令分别选择单订阅、总量、服务商分项及组合。核对已配对临时 WSS 客户端的完整快照，未选项目为 null，只有允许的匿名订阅编号。关闭后同一连接继续收到机器指标，摘要已清空。临时授权已撤销 |
+| 额度与用量 | 部分通过 | 多个服务商的额度来自真实订阅，逐项核对选中账号的读取时间、多个窗口的剩余比例和重置时间。今日总量及服务商分项的输入、输出、缓存读写合计、Token 总数、调用次数均与同一时段的 Magpie 账本一致。当天只有一个服务商产生请求，多组分项待补验 |
+| 手机看板 | 通过 | 覆盖安装后保留原配对。只分享额度时没有总量和分项。启用组合共享后可切换订阅和打开明细，重启应用后选择仍在。关闭后恢复全宽机器指标 |
+| 失败与恢复 | 部分通过 | 仅给命令行版进程指定不存在的配置文件，主机与手机均显示不可用，CPU 等读数继续变化。恢复使用本机实际配置后，桌面版沿用已保存范围，手机重连并恢复用量。未分别制造单个接口故障 |
+| 跨设备与其他平台 | 未验证 | 待有对应环境时核对 macOS、Linux、便携实例、多屏独立选择、切换主机及宽屏双订阅并排。桌面版通过本机管道操作，托盘对话框尚未手动点验 |

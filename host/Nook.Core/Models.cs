@@ -2,7 +2,7 @@ namespace Nook.Core;
 
 public sealed record AgentStatus(
     string Name, string Service, string Discovery, string Usb, bool UsbEnabled,
-    string Metrics, string? Codex, IReadOnlyList<DisplayStatus> Displays,
+    string Metrics, string UsageStatus, UsageSharing Sharing, IReadOnlyList<DisplayStatus> Displays,
     IReadOnlyList<PairingRequest> Pending, string? Error);
 
 public sealed record PairingRequest(string Code, string Model);
@@ -27,7 +27,23 @@ public sealed record DisplayStatus(string Id, string Model, string? Alias, int U
 internal sealed record Metrics(
     long At, double? Cpu, long MemoryUsed, long MemoryTotal, long? Down, long? Up);
 
-internal sealed record Codex(Account[]? Accounts, Usage? Today);
-internal sealed record Account(string Name, long ReadAt, QuotaWindow[] Windows);
+public sealed record SubscriptionOption(string Id, string Provider);
+
+internal sealed record AiSummary(string Source, long? CheckedAt, bool ShareTotal, bool ShareProviders,
+    bool ShareQuotas, Usage? Total, ProviderUsage[]? Providers, Account[]? Accounts)
+{
+    public string Status()
+    {
+        if (CheckedAt is not long at) return $"{Source} · 采集中";
+        var parts = new List<string> { Source, DateTimeOffset.FromUnixTimeMilliseconds(at).ToLocalTime().ToString("HH:mm:ss") };
+        if (ShareTotal) parts.Add(Total == null ? "总用量不可用" : $"今日 {Total.TotalTokens:N0} Token");
+        if (ShareProviders) parts.Add(Providers == null ? "服务商分项不可用" : $"{Providers.Length} 个服务商");
+        if (ShareQuotas) parts.Add(Accounts == null ? "额度不可用" : $"{Accounts.Length} 个订阅");
+        return string.Join(" · ", parts);
+    }
+}
+
+internal sealed record ProviderUsage(string Provider, Usage Usage);
+internal sealed record Account(string Id, string Provider, long? ReadAt, QuotaWindow[]? Windows);
 internal sealed record QuotaWindow(string Name, double Remaining, long? ResetsAt);
 internal sealed record Usage(long TotalTokens, long Input, long Output, long Cached, long Calls);

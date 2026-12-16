@@ -42,11 +42,10 @@ internal sealed class NookServer : IAsyncDisposable
         }
     }
 
-    public NookServer(string directory, string name, bool isMini)
+    public NookServer(string directory, string name)
     {
         identity = new ServerIdentity(directory);
-        string kind = isMini ? "mini" : OperatingSystem.IsMacOS() ? "mac" : "host";
-        var hello = new Hello(HostId, name, kind);
+        var hello = new Hello(HostId, name);
         greeting = JsonSerializer.SerializeToUtf8Bytes(hello, Protocol.Default.Hello);
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -122,10 +121,10 @@ internal sealed class NookServer : IAsyncDisposable
         }
     }
 
-    public void Publish(Metrics sample, Codex? codex)
+    public void Publish(Metrics sample, AiSummary? ai)
     {
         var frame = new Snapshot(sample.At, sample.Cpu, sample.MemoryUsed, sample.MemoryTotal,
-            sample.Down, sample.Up, codex);
+            sample.Down, sample.Up, ai);
         Broadcast(JsonSerializer.SerializeToUtf8Bytes(frame, Protocol.Default.Snapshot));
     }
 

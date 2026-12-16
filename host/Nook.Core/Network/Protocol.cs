@@ -6,7 +6,7 @@ namespace Nook.Core;
 
 internal sealed record Request(int V, string Type, string Token, string Model);
 
-internal sealed record Hello(string HostId, string Name, string Kind) : Message("hello");
+internal sealed record Hello(string HostId, string Name) : Message("hello");
 internal sealed record Screen(bool Awake) : Message("screen");
 internal sealed record Failure(string Message) : Message("error");
 internal record Message(string Type)
@@ -16,7 +16,7 @@ internal record Message(string Type)
 
 internal sealed record Snapshot(
     long At, double? Cpu, long MemoryUsed, long MemoryTotal, long? Down, long? Up,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Codex? Codex) : Message("snapshot");
+    AiSummary? Ai) : Message("snapshot");
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
@@ -28,7 +28,7 @@ internal sealed record Snapshot(
 [JsonSerializable(typeof(Snapshot))]
 internal partial class Protocol : JsonSerializerContext
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     public static async Task<Request?> ReadRequestAsync(WebSocket socket, CancellationToken token)
     {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -24,6 +25,9 @@ import kotlinx.coroutines.launch
 private val Context.dashboardPreferences by preferencesDataStore("dashboard")
 private val selectedHost = stringPreferencesKey("selected_host")
 private val selectedTheme = stringPreferencesKey("theme")
+private fun accountKey(id: String) = stringPreferencesKey("ai_account_$id")
+private fun secondKey(id: String) = stringPreferencesKey("ai_second_$id")
+private fun providerKey(id: String) = stringPreferencesKey("ai_provider_$id")
 
 class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     private val preferences = app.dashboardPreferences
@@ -53,8 +57,14 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                 val host = network.hosts.find { it.id == requested }
                     ?: network.hosts.find { it.id == selected }
                     ?: network.hosts.firstOrNull()
+                val choices = previous?.aiChoices ?: network.hosts.associate { (id) ->
+                    id to AiChoice(saved[accountKey(id)], saved[secondKey(id)], saved[providerKey(id)])
+                }
+                val removed = choices.keys.filter { id -> network.hosts.none { it.id == id } }
+                removed.forEach { saveAiChoice(it, AiChoice()) }
                 dashboard.value = network.copy(
                     selectedId = host?.id,
+                    aiChoices = if (removed.isEmpty()) choices else choices - removed.toSet(),
                     theme = previous?.theme ?: theme,
                     follow = follow
                 )
@@ -74,6 +84,26 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun saveSelection(id: String) {
         viewModelScope.launch { preferences.edit { it[selectedHost] = id } }
+    }
+
+    fun selectAi(id: String, choice: AiChoice) {
+        val current = checkNotNull(state.value)
+        if (current.hosts.none { it.id == id }) return
+        dashboard.value = current.copy(aiChoices = current.aiChoices + (id to choice))
+        saveAiChoice(id, choice)
+    }
+
+    private fun saveAiChoice(id: String, choice: AiChoice) {
+        viewModelScope.launch {
+            preferences.edit { prefs ->
+                fun save(key: Preferences.Key<String>, value: String?) {
+                    if (value == null) prefs.remove(key) else prefs[key] = value
+                }
+                save(accountKey(id), choice.accountId)
+                save(secondKey(id), choice.secondId)
+                save(providerKey(id), choice.provider)
+            }
+        }
     }
 
     fun changeTheme(id: String) {

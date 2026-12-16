@@ -34,7 +34,6 @@ internal sealed class PlatformMonitor : IDisposable
     }
 
     public string Name => probe.Name;
-    public bool IsMini => OperatingSystem.IsMacOS() && Name == "Mac mini";
     public bool CanWatchDisplay => lastAwake.HasValue;
     public event Action<bool>? ScreenChanged;
 

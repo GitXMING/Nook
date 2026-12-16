@@ -37,7 +37,7 @@ internal class PairingStore(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, bytes, 0, NONCE_SIZE))
         val data = cipher.doFinal(bytes, NONCE_SIZE, bytes.size - NONCE_SIZE)
         return JSONArray(data.toString(Charsets.UTF_8)).objects {
-            val host = Host(it.getString("id"), it.getString("name"), it.getBoolean("mini"))
+            val host = Host(it.getString("id"), it.getString("name"))
             PairRecord(host, it.getString("token"))
         }
     }
@@ -49,7 +49,6 @@ internal class PairingStore(context: Context) {
                 JSONObject()
                     .put("id", record.host.id)
                     .put("name", record.host.name)
-                    .put("mini", record.host.isMini)
                     .put("token", record.token)
             )
         }

@@ -42,12 +42,13 @@ colors:
 | 位置 | 粗体读数 | 辅助信息 |
 | --- | --- | --- |
 | 机器指标 | CPU 51，已用内存 40（紧凑时 31），网速 30 / 26（超过 4 字符减 4） | 标题 22 粗体，时间范围 14 |
-| Codex | 单窗口 87 / 63，多窗口 26 | 标题 35 粗体，重置时间单窗口 16、多窗口 14 |
+| 订阅额度 | 单窗口 87 / 63，窄列 51，多窗口 26 | 数据源标题 32，紧凑时 20，重置时间单窗口 16、多窗口 14 |
 | 今日总用量 | 总数 36，超过 8 字符用 28 | Token 和调用次数 15，与总数基线对齐 |
 
 ## Layout
 
-- [HostPage](android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 位于 58 dp 顶栏下方，左右各留 27 dp。`host.isMini` 时两栏权重为 0.62 和 0.38，中线两侧各留 23 dp。其他主机的三行指标等高铺满整宽。首页不纵向滚动，点击目标至少 48 dp。
+- [HostPage](android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 位于 58 dp 顶栏下方，左右各留 27 dp。主机共享 AI 摘要时两栏权重为 0.62 和 0.38，中线两侧各留 23 dp。关闭共享时三行指标等高铺满整宽。首页不纵向滚动，点击目标至少 48 dp。
+- [AiPanel](android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 按系统字号折算可用空间。宽度达到 400 dp 时可并排显示两个订阅，窄栏保留一个。宽高达到 305 × 410 dp 时展开总量明细。空间不足时以紧凑数字呈现，点标题行可查看所有获准内容。每台电脑的选择保存在显示设备本机。
 - 暗夜用满顶栏下方高度，读数列宽 185 dp。`showGuides` 开启指标图标、分隔线和每图 5 条水平参考线。暮色关闭这些元素，读数列宽 155 dp，内容只占可用高度的上方 70%。`Backdrop` 用 `ContentScale.Crop` 铺满 [静态山景](android/app/src/main/res/drawable-nodpi/nook_twilight.png)，让下方山脊和弯月露出。
 
 ### 横屏适配规划
@@ -61,7 +62,7 @@ colors:
 ## Components
 
 - [Chart](android/app/src/main/java/com/yakun/nook/ui/Metrics.kt) 按真实时间绘制最近 60 秒。圆头折线宽 1.9 dp，末点半径 3.5 dp，同色填充从上到下由 38% 淡至 4%。上下行共用刻度，数值分行配方向箭头。缺值或采样间隔超过 2.5 秒时断开。
-- [QuotaBar](android/app/src/main/java/com/yakun/nook/ui/CodexPanel.kt) 画 `QuotaWindow.remaining`。暗夜启用 `segmentedBar`，高 20 dp，50 格，每格占步长的 60%。暮色用 10 dp 圆头连续条。多窗口均缩至 8 dp，保留各自画法。底轨用 16% 不透明白色。
-- `Today` 上行显示 `Usage.totalTokens` 和 `calls`，下行分列输入、输出和缓存（`cached` 含读写）。[今日总用量](docs/PROTOCOL.md#快照口径) 取 Magpie 全部用量，不加筛选，切换 Codex 账号时保持不变。
+- [QuotaBar](android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 画 `QuotaWindow.remaining`。暗夜启用 `segmentedBar`，高 20 dp，50 格，每格占步长的 60%。暮色用 10 dp 圆头连续条。多窗口均缩至 8 dp，保留各自画法。底轨用 16% 不透明白色。
+- `Today` 上行显示 `Usage.totalTokens` 和 `calls`，下行分列输入、输出和缓存（`cached` 含读写）。[今日总用量](docs/PROTOCOL.md#ai-摘要) 取 Magpie 全部用量，切换订阅或服务商分项时保持不变。
 - [ThemeOption](android/app/src/main/java/com/yakun/nook/ui/Settings.kt) 复用各自的背景、主线色和上传色。预览比例 16∶10，圆角 12 dp。选中时由 1 dp 轮廓线改为 2 dp 主色边框，并在名称旁打勾。
 - macOS 菜单栏用 [App.MenuBarIcon](host/Nook.Desktop/App.cs) 绘制 38 × 34 px 单色显示器和三根柱，按 17 pt 高检查模板图标。[打包脚本](host/package-macos.sh) 用 `Assets/Application.png` 生成应用图标 `Nook.icns`。管理窗口及其他平台的托盘用 `Assets/Nook.png`，Windows 可执行文件用 `Assets/Nook.ico`。

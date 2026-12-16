@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 NookApp(
                     state = it,
                     onSelect = dashboard::select,
+                    onSelectAi = dashboard::selectAi,
                     onTheme = dashboard::changeTheme,
                     onFollow = ::changeScreenPermission,
                     onPair = dashboard.connections::pair,

@@ -17,7 +17,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
     private readonly NativeMenuItem _discovery = Info();
     private readonly NativeMenuItem _usb = Info();
     private readonly NativeMenuItem _metrics = Info();
-    private readonly NativeMenuItem _codex = Info();
+    private readonly NativeMenuItem _usage = Info();
     private readonly NativeMenuItem _error = Info();
     private readonly TextBlock _summary = new() { LineHeight = 24, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _buttons = new() { Spacing = 8 };
@@ -35,7 +35,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
         _menu.Add(_discovery);
         _menu.Add(_usb);
         _menu.Add(_metrics);
-        _menu.Add(_codex);
+        _menu.Add(_usage);
         _menu.Add(_error);
         if (hasTray)
         {
@@ -65,13 +65,12 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
         _discovery.Header = status.Discovery;
         _usb.Header = status.Usb;
         _metrics.Header = status.Metrics;
-        _codex.Header = status.Codex;
-        _codex.IsVisible = status.Codex != null;
+        _usage.Header = status.UsageStatus;
         _error.Header = _lastError ?? status.Error;
         _error.IsVisible = _error.Header != null;
         if (_window?.IsVisible == true)
         {
-            var lines = new[] { status.Service, status.Discovery, status.Usb, status.Metrics, status.Codex, _error.Header };
+            var lines = new[] { status.Service, status.Discovery, status.Usb, status.Metrics, status.UsageStatus, _error.Header };
             _summary.Text = string.Join(Environment.NewLine, lines.Where(text => text != null));
         }
     }
@@ -128,6 +127,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
             }
         }
         _menu.Add(new NativeMenuItemSeparator());
+        AddAction(_menu, _buttons, "Magpie 共享…", ShowSharing);
         AddAction(_menu, _buttons, status.UsbEnabled ? "暂停 USB 转发" : "恢复 USB 转发",
             () => Run(() => agent.SetUsbEnabledAsync(!status.UsbEnabled)));
         _menu.Add(new NativeMenuItemSeparator());
@@ -200,6 +200,26 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
         Refresh();
     }
 
+    private void ShowSharing()
+    {
+        if (_dialog is SharingWindow sharing)
+        {
+            sharing.Activate();
+            return;
+        }
+        OpenDialog(new SharingWindow(agent));
+    }
+
+    private void OpenDialog(Window dialog)
+    {
+        // The tray remains accessible while a dialog is open. Never reuse another screen's confirmation.
+        _dialog?.Close();
+        _dialog = dialog;
+        dialog.Closed += (_, _) => _dialog = null;
+        dialog.Show();
+        dialog.Activate();
+    }
+
     private void Rename(DisplayStatus display)
     {
         var name = new TextBox
@@ -225,8 +245,6 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
 
     private void ShowDeviceDialog(DisplayStatus display, string title, Control content, string confirmText, Action submit)
     {
-        // The tray remains accessible while a dialog is open. Never reuse another screen's confirmation.
-        _dialog?.Close();
         var cancel = new Button { Content = "返回", IsCancel = true };
         var confirm = new Button { Content = confirmText, IsDefault = content is TextBox };
         var dialog = new Window
@@ -255,8 +273,6 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
                 }
             }
         };
-        _dialog = dialog;
-        dialog.Closed += (_, _) => _dialog = null;
         cancel.Click += (_, _) => dialog.Close();
         confirm.Click += (_, _) =>
         {
@@ -264,8 +280,7 @@ internal sealed class AgentMenu(Agent agent, TrayIcon tray, IClassicDesktopStyle
             dialog.Close();
             submit();
         };
-        dialog.Show();
-        dialog.Activate();
+        OpenDialog(dialog);
         if (content is TextBox name)
         {
             name.Focus();

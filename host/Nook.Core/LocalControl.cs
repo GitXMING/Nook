@@ -63,7 +63,13 @@ public static class LocalControl
             case ["status"]:
                 var state = agent.Status;
                 var rows = new List<string> { state.Name, state.Service, state.Discovery, state.Usb, state.Metrics };
-                if (state.Codex != null) rows.Add(state.Codex);
+                rows.Add(state.UsageStatus);
+                if (state.Sharing.Enabled)
+                {
+                    var scope = state.Sharing;
+                    rows.Add("共享范围 · " + string.Join(' ', new[] { scope.Total ? "total" : null,
+                        scope.Providers ? "providers" : null }.Where(s => s != null).Concat(scope.Accounts)));
+                }
                 if (state.Error != null) rows.Add(state.Error);
                 foreach (var display in state.Displays)
                     rows.Add(display.Summary);
@@ -85,6 +91,21 @@ public static class LocalControl
             case ["unpair", var id, "--confirm"]:
                 await agent.UnpairAsync(id);
                 return "已撤销指定设备的授权";
+            case ["magpie", "list"]:
+                var accounts = await agent.ListAccountsAsync();
+                var selected = agent.Status.Sharing.Accounts;
+                return accounts.Length == 0 ? "没有可选的订阅" : string.Join(Environment.NewLine,
+                    accounts.Select(a => $"{a.Id} · {a.Provider}" + (selected.Contains(a.Id) ? " · 已共享" : "")));
+            case ["magpie", "share", var fields]:
+                var choices = fields.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (choices.Length == 0 || choices.Distinct().Count() != choices.Length)
+                    throw new InvalidOperationException("请选择共享项，不能重复");
+                await agent.SetSharingAsync(new UsageSharing(choices.Contains("total"), choices.Contains("providers"),
+                    choices.Where(c => c is not ("total" or "providers")).ToArray()));
+                return "已更新本机所有已配对屏幕的 Magpie 共享范围";
+            case ["magpie", "off"]:
+                await agent.SetSharingAsync(UsageSharing.Off);
+                return "已关闭 Magpie 共享";
             case ["usb-on"] or ["usb-off"]:
                 await agent.SetUsbEnabledAsync(command[0] == "usb-on");
                 return agent.Status.Usb;

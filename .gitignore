@@ -64,3 +64,4 @@ host/**/*.user
 host/**/*.pfx
 host/**/tablet.sha256
 host/**/displays.json
+host/**/sharing.json

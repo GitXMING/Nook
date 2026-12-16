@@ -277,7 +277,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
 
     private fun update(link: Link, message: JSONObject) {
         val host = pairedHosts[link.id] ?: throw JSONException("Unpaired host")
-        val snapshot = message.readSnapshot(link.host.isMini)
+        val snapshot = message.readSnapshot()
         val previous = link.latest
         if (previous != null && snapshot.sample.at <= previous.sample.at) return
         link.latest = snapshot
@@ -314,7 +314,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         host.state = link.host.copy(
             transport = link.transport,
             history = recent,
-            codex = if (snapshot.codex == host.state.codex) host.state.codex else snapshot.codex,
+            ai = if (snapshot.ai == host.state.ai) host.state.ai else snapshot.ai,
             asleep = host.state.asleep
         )
     }

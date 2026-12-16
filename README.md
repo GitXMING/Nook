@@ -49,13 +49,13 @@
 - **挑选主题**　默认的「暗夜」用薄荷绿勾勒曲线，「暮色」把山脊和弯月留在屏幕下方。在「设置 → 外观 → 主题」中切换，已有曲线会保留。
 - **屏幕联动**　设置中的「跟随选中的电脑亮灭屏」默认关闭。开启后，平板只跟随当前电脑上报的显示器亮灭变化，断线不会关屏。开启时需授予系统锁屏权限，关闭时会撤销权限。
 
-### Mac mini 上的 Codex 与 Magpie
+### 在看板上查看 AI 用量
 
-在 Mac mini 上运行 Magpie 后，看板右侧会显示 **Codex 订阅剩余额度**。如果 Magpie 提供了重置时间，也会一并显示。点账号名可以切换账号。
+在运行 Magpie 的电脑上打开「Magpie 共享」，分别选择今日总量、服务商分项或具体订阅的剩余额度。**默认关闭共享**。启用后，这台电脑的所有已配对屏幕都能看到选中的项目。只勾选一个订阅就只共享它的额度。
 
-下方的[「今日总用量」](docs/PRODUCT.md#codex-额度与今日总用量)汇总这台 Mac mini 上 Magpie 的全部渠道、供应商和 Agent，包含缓存读写。**切换账号只改变上方的额度，下方的总用量不变。**
+看板跟随选中的电脑。订阅按服务商和匿名编号区分，可查看剩余比例及上游提供的重置时间。[今日总用量](docs/PRODUCT.md#订阅额度与今日用量)覆盖这台电脑 Magpie 账本中的所有渠道、服务商和 Agent，包含缓存读写。切换订阅不会改变总量，服务商分项也不能归到某个账号。
 
-Nook 从本机 `~/.config/magpie/gateway.json` 读取端口。未安装 Magpie 或读取失败时，对应区域会提示不可用，电脑指标照常更新。其他电脑用整页展示 CPU、内存和网速。
+未开启共享时，机器指标铺满看板。已开启但暂时读不到数据时，对应区域提示不可用，CPU、内存和网速照常更新。
 
 ## 运行条件
 
@@ -83,12 +83,19 @@ Nook 从本机 `~/.config/magpie/gateway.json` 读取端口。未安装 Magpie �
 | `nook-agent reset-name <编号>` | 恢复显示设备型号 |
 | `nook-agent usb-off` / `nook-agent usb-on` | 暂停或恢复 Nook 建立的 USB 转发 |
 | `nook-agent unpair <编号> --confirm` | 仅撤销指定设备的授权，断开它的所有通道，下次连接需重新配对 |
+| `nook-agent magpie list` | 从本机读取可选订阅的服务商与匿名编号，不会开启共享 |
+| `nook-agent magpie share <共享项...>` | 用空格分隔的 `total`、`providers`、订阅编号任意组合，替换全部共享项 |
+| `nook-agent magpie off` | 关闭共享并停止定时采集 |
+
+例如，`nook-agent magpie share total providers` 只共享今日总量和服务商分项。再执行 `nook-agent magpie share <订阅编号>`，共享范围就只剩这个订阅的额度。用 `status` 查看当前范围。
+
+Nook 从 `~/.config/magpie/gateway.json` 读取端口。设置了 `XDG_CONFIG_HOME` 时改用其下的 `magpie/gateway.json`。便携版可在启动主机前用 `NOOK_MAGPIE_CONFIG` 指定该文件的绝对路径，优先级最高。Nook 只向本机回环地址请求数据，不向屏幕发送账号名、邮箱、凭据或请求明细。
 
 ### 连接与隐私
 
 手机或平板通过 mDNS 服务 `_nook._tcp.` 发现局域网内的电脑。每台设备单独授权，其 USB 和 Wi-Fi 共用同一份配对身份，通过 TCP 48231 上的 TLS WebSocket 传输数据。请仅允许可信局域网访问该端口。本机管理命令只对当前系统用户开放，不通过网络提供。
 
-两端请一起升级到[协议 v2](docs/PROTOCOL.md)。电脑端只读取 `displays.json` 中的授权。旧版单设备授权未单独迁移的电脑，升级后请重新配对。
+两端请一起升级到[协议 v3](docs/PROTOCOL.md)。电脑端只读取 `displays.json` 中的设备授权，Magpie 的共享选项保存在 `sharing.json`。已有多屏配对继续有效，未迁移的旧版单设备授权需重新配对。
 
 macOS 将主机身份保存在 `~/Library/Application Support/Nook/`，Windows 和 Linux 使用当前用户的 `LocalApplicationData/Nook`。请勿将主机身份或配对文件打入安装包或复制到其他电脑。
 

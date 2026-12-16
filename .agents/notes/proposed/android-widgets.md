@@ -26,7 +26,7 @@ flowchart TD
 | 现有平板布局 | 横屏适配计划 |
 | --- | --- |
 | [Header](../../../android/app/src/main/java/com/yakun/nook/ui/Header.kt) 单行展示主机、状态和操作 | 空间紧张时收起次要信息。主机、连接状态和设置入口始终可辨，保留点选与横滑切换电脑 |
-| [HostPage](../../../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 在 `host.isMini` 时按 62% 和 38% 分栏，[Metrics](../../../android/app/src/main/java/com/yakun/nook/ui/Metrics.kt) 的读数列宽为 185 或 155 dp | 先给读数和单位留足空间，再分配曲线与订阅区域。偏方的屏幕可利用高度上下排列读数和曲线。宽屏可展开趋势和订阅明细 |
+| [HostPage](../../../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 在 `host.ai != null` 时按 62% 和 38% 分栏，[Metrics](../../../android/app/src/main/java/com/yakun/nook/ui/Metrics.kt) 的读数列宽为 185 或 155 dp | 先给读数和单位留足空间，再分配曲线与订阅区域。偏方的屏幕可利用高度上下排列读数和曲线。宽屏可展开趋势和订阅明细 |
 | 暮色主题的内容只占可用高度的上方 70% | 低矮横屏减少装饰留白，优先保留当前值、趋势和额度。按[横屏适配规划](../../../DESIGN.md#横屏适配规划)核对背景裁切与文字对比 |
 | [设置和配对](../../../android/app/src/main/java/com/yakun/nook/ui/Settings.kt) 使用双栏设置页和 500 dp 宽的配对区 | 依据可用宽度调整分栏、预览和配对区，低矮窗口允许滚动。8 位比对码完整显示，取消、添加电脑和联动开关均可触达 |
 

@@ -33,7 +33,7 @@ flowchart LR
 - Android 使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。电脑端可从托盘、管理窗口或命令行逐台确认配对、改名或撤销授权。
 - 每块屏幕一次看一台电脑，左右滑动切换。开启联动后，屏幕亮灭跟随支持显示事件的选中电脑，即使 USB 线接在另一台电脑上。
 - 多台设备可以同时通过 USB 接入，也能与 Wi-Fi 设备混用。每块屏幕独立选择通道，优先使用 USB。拔线后有可用的 Wi-Fi 通道即可接续，插回后自动转回 USB。切换通道不改变选中的电脑。
-- Mac mini 从本机 Magpie 获取 Codex 订阅额度和不做任何 Agent、渠道、供应商筛选的今日总用量。其他主机展示各自的机器状态。
+- 每台电脑都可以从本机 Magpie 共享[订阅额度与今日用量](#订阅额度与今日用量)。默认关闭。电脑用户分别决定是否共享今日总量、服务商分项，以及哪些订阅的额度。
 - 两个内置主题共用页面、数据和交互。主题是平板的全局偏好，切换电脑时保持不变。
 - 平板电量和充电状态来自 Android 系统。看板不控制充电策略，也不提供远程命令执行或无线调试入口。
 
@@ -43,7 +43,7 @@ flowchart LR
 
 ## 技术栈
 
-平板界面使用 Compose。首页按主机分页，每页有三个实时指标区。Mac mini 另有一块低频更新的用量区。两类数据独立更新，用真机数据检查重绘成本。
+Android 界面使用 Compose。首页按主机分页，每页有三个实时指标区。启用共享后，页面增加低频更新的 AI 用量区。两类数据独立采集，用真机数据检查重绘成本。
 
 | 部分 | 技术选型 | 取舍 |
 | --- | --- | --- |
@@ -51,8 +51,8 @@ flowchart LR
 | 状态与网络 | AndroidX ViewModel、Coroutines、StateFlow、OkHttp WebSocket | 按主机保存最新快照，指标、连接、额度独立更新。连接归应用管理，页面重建不重复连接。 |
 | 平板本地 | DataStore、Android Keystore | 保存主题标识、已配对主机和上次选择的主机。密钥由 Keystore 保护。曲线保留在内存，不建历史数据库。 |
 | 主机核心 | .NET 11、C#、[Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)、Kestrel | `Nook.Core` 负责采样、Magpie、配对、传输和屏幕事件。`System.Text.Json` 源生成协议帧，外部摘要按所需字段读取。 |
-| 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、逐台管理和 USB 控制。无托盘的图形环境提供管理窗口。 |
-| 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态、批准和拒绝配对、重命名或撤销指定设备。两种入口共享身份和核心实现，同一用户一次运行一个主机端。 |
+| 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、逐台管理、Magpie 共享和 USB 控制。无托盘的图形环境提供管理窗口。 |
+| 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态、管理设备、调整共享范围和控制 USB 转发。两种入口共享身份和配置，同一用户一次运行一个主机端。 |
 | 传输 | 版本化 JSON、[WebSocket over TLS](https://learn.microsoft.com/aspnet/core/fundamentals/native-aot?view=aspnetcore-11.0) | USB 通过 [ADB 反向端口转发](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server) 连接主机，Wi-Fi 使用 [DNS-SD](https://www.nuget.org/packages/Haukcode.Mdns/1.1.24) 发现同一局域网内的服务。两路共用设备身份和授权。 |
 
 `android/`、`host/` 和 `docs/` 分别包含平板端、主机端和文档。数据在本地网络传输，无需云端账号或独立中转服务。桌面托盘只用 Avalonia 原生菜单，不引入其他控件库。
@@ -61,7 +61,7 @@ flowchart LR
 
 ### 首版视觉基准
 
-以下两张是 Mac mini 页的 1280 × 800 参考图，点击可看原图。图中读数仅供排版。实际界面右下角显示 Magpie「今日总用量」，计算口径见[用量说明](#codex-额度与今日总用量)，布局细节见[界面规范](../DESIGN.md)。数字、图表与控件使用 Compose 实时绘制。
+以下两张是首版 Mac mini 页的 1280 × 800 参考图，点击可看原图。图中读数仅供排版。实际内容取决于所选电脑的[共享范围](#订阅额度与今日用量)，布局细节见[界面规范](../DESIGN.md)。数字、图表与控件使用 Compose 实时绘制。
 
 | 暗夜 · Midnight（默认） | 暮色 · Twilight |
 | --- | --- |
@@ -80,8 +80,8 @@ flowchart LR
 ### 首页与交互
 
 - **顶栏**固定显示 Nook、当前主机名、多主机时的分页位置、当前通道与连接状态、平板时间、电量、充电状态和设置入口。通道标识跟随选中的电脑。
-- **Mac mini 页**左侧约 60% 给 CPU、内存、网络，右侧约 40% 显示 Codex 额度与 Magpie 今日总用量。当前值比曲线更醒目，网络收发分行并保留方向与单位。额度区先读剩余百分比，再读本地重置时间。下方突出今日总 Token 数和调用次数，单列输入、输出和缓存。多窗口按实际返回内容排列，多账号点按名称切换。
-- **其他电脑页**沿用同一组指标，曲线扩展到整行。不保留空的 Codex 栏，每台电脑的在线状态独立。顶部可点主机名切换，横滑翻页时不触发图表拖动。
+- **机器指标**突出 CPU、内存和网速当前值，收发方向和单位分开标明。主机未开启共享时，曲线使用整行宽度。点主机名或横滑可切换电脑。
+- **AI 用量**由 [AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示所选电脑允许共享的内容。额度按服务商和匿名账号区分，空间充足时可并排看两个订阅。点「明细」查看各窗口的剩余比例、可用的重置时间和用量明细。切换订阅只改变额度展示，选择服务商分项不改变全机总量。各屏独立选择。
 - **共同规则**使用系统字体和等宽数字，异常状态同时给出文字提示。点击区域至少 48 dp，首页无需纵向滚动。启动、重新获得窗口焦点和系统导航栏恢复后均进入沉浸模式，边缘上滑临时显示三键。暮色的背景单独加载，指标刷新时不重复解码。
 - **交互反馈**新设备从「添加电脑」开始。主机离线时曲线留空缺，保留最后一次有效值并标明「离线 · 最后更新 21:35」。Magpie 的额度或用量接口不可用时，分别提示对应区域。机器曲线不受影响。
 
@@ -95,7 +95,7 @@ flowchart LR
 | 内存 | macOS 使用匿名页、锁定页与压缩器实际占页，扣除可清除页。Windows 和 Linux 使用物理总量减去可用量。 |
 | 上行和下行 | 对活动网络接口的字节计数做时间差分。切换接口或从睡眠恢复时重新建立基线，避免重复统计 VPN 隧道或出现虚假尖峰。 |
 | 曲线 | 每台主机每条曲线只保留最近 60 秒。只更新有变化的区域，非当前页、熄屏后停止绘图，恢复时读取最新快照，不补画积压帧。 |
-| Magpie | 按 60 秒读一次 Magpie 本地缓存与汇总，显示数据本身的更新时间。滑动和高频指标刷新都不触发上游额度查询。 |
+| Magpie | 启用或调整共享后先清除旧摘要，按新范围采集，之后每分钟读取一次。每轮最多各读一次额度缓存和请求汇总，所有屏幕共用。翻页、切换账号和机器指标刷新均不触发额外查询。 |
 
 ## 数据和控制边界
 
@@ -103,7 +103,7 @@ flowchart LR
 flowchart TD
     A["Avalonia 托盘"] --> C["Nook.Core · Agent"]
     B["无桌面命令行"] --> C
-    M["Mac mini 本机 Magpie"] -->|仅 mini| C
+    M["本机 Magpie"] -->|按共享范围读取| C
     H["PlatformMonitor 及平台采样"] --> C
     C --> S["NookServer"]
     S -->|USB 或局域网 WSS| P["HostConnections"]
@@ -147,18 +147,42 @@ flowchart TD
 - **本机授权**默认关闭。开启时仅申请[设备管理员锁屏策略](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#lockNow())，由平板本机执行，运行时显示前台服务通知。关闭时撤销授权。手动锁屏后的亮屏仍遵守系统解锁要求。
 - **无线待机**单独验证。Android 8.1 [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) 可能暂停网络。USB 下 ADB 手动唤醒不代表长时间待机后仍能无线唤醒。
 
-### Codex 额度与今日总用量
+### 订阅额度与今日用量
 
-仅在 Mac mini 上启用 [Magpie 读取器](../host/Nook.Core/Magpie.cs)。从主机用户目录下的 `.config/magpie/gateway.json` 获取端口，通过回环地址读取两份摘要。下表基于 Magpie 0.1.6501。
+```mermaid
+flowchart TD
+    A["本机设置 · Agent.SetSharingAsync"] --> B{"UsageSharing.Enabled"}
+    B -->|关闭| C["snapshot.ai = null · 仅显示机器指标"]
+    B -->|启用| D["Agent.UpdateUsageAsync → Magpie.ReadAsync"]
+    D -->|已选订阅| E["quotas · 只保留获准账号的额度"]
+    D -->|总量或服务商分项| F["usage/requests · 只保留获准的汇总"]
+    E --> G{"本轮读取期间共享设置有变化？"}
+    F --> G
+    G -->|有| B
+    G -->|无| H["NookServer.Publish · 各屏共用本轮摘要"]
+```
 
-| 用途 | 接口与显示口径 |
+共享范围保存在主机的 `sharing.json` 中，对这台电脑的所有已配对屏幕生效。只选某个订阅时，屏幕只收到该账号的额度。全机总量、服务商分项需分别开启，两者都可能涵盖未分享额度的账号。
+
+可通过托盘、管理窗口或[本机命令行](../README.md#本机管理)调整设置。`magpie list` 仅在电脑上列出可选账号，`magpie share` 用所列项目替换当前共享范围，`magpie off` 关闭共享并停止定时读取。
+
+[Magpie 读取器](../host/Nook.Core/Magpie.cs)只取 `addr` 中的端口，固定访问 `127.0.0.1`，禁用代理和重定向。配置文件按以下顺序定位。
+
+1. 设置了 `NOOK_MAGPIE_CONFIG` 时直接使用它指定的 `gateway.json`，适用于便携实例。必须提供完整绝对路径。
+2. 否则，若 `XDG_CONFIG_HOME` 为绝对路径，使用其下的 `magpie/gateway.json`。Windows 也接受从当前驱动器根目录开始的路径。
+3. 其余情况使用 `~/.config/magpie/gateway.json`。
+
+| 内容 | Magpie 0.1.6618 的取数口径 |
 | --- | --- |
-| 订阅额度 | [额度缓存](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3301-L3333) `GET /v1/magpie/quotas?kept=1`。从 `data` 选 `provider=codex`，按账号读取 `windows[].name`、`remaining`、`resetsAt` 和上次读取时间 `readAt`。 |
-| 今日总用量 | [请求汇总](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3559-L3578) `GET /v1/magpie/usage/requests?period=today&limit=1`。仅限制明细条数，使用整份汇总。按 Magpie 界面的 [allTokens](https://github.com/yetone/magpie/blob/v0.1.6501/internal/gui/assets/app.js#L19051) 计算 `input + output + cache_read + cache_write`。缓存为后两项之和，调用次数取 `calls`。不重复加 `reasoning`，不把明细记录数 `total` 当用量。 |
+| 订阅额度 | [额度缓存](https://github.com/yetone/magpie/blob/v0.1.6618/docs/reference.md#L3356-L3359) `GET /v1/magpie/quotas?kept=1&holds=0`。按 `provider` 区分服务商。用主机身份和 [pin](https://github.com/yetone/magpie/blob/v0.1.6618/internal/provider/quota_pin.go#L5-L26) 生成匿名账号编号，缺少稳定标识的账号不参与共享。各窗口独立显示，剩余百分比不相加。 |
+| 今日总量 | [请求汇总](https://github.com/yetone/magpie/blob/v0.1.6618/docs/reference.md#L3588-L3596) `GET /v1/magpie/usage/requests?period=today&limit=1`。取响应顶层汇总，包含全部渠道、服务商和 Agent。`limit=1` 只限制明细行数。 |
+| 服务商分项 | 从同一响应的 [`by.provider[]`](https://github.com/yetone/magpie/blob/v0.1.6618/internal/usageapi/usageapi.go#L575-L615) 取[按服务商分组](https://github.com/yetone/magpie/blob/v0.1.6618/internal/usage/ledger.go#L1202-L1228)的汇总。一个服务商可涵盖多个订阅，分项不能归到其中某个账号。 |
 
-订阅区只展示实际返回的 Codex 窗口。缺失与真实 0% 分开，多个账号分开显示。下方的总用量覆盖该主机的 Magpie 今日全部 Agent、渠道和供应商，独立于账号和订阅筛选。各主机的统计独立。
+同一匿名编号的额度卡片合并展示。仅保留有实际百分比读数的窗口，排除重置后尚未重读的窗口，避免误报剩余 100%。纯文本、余额和无限额度不换算为百分比。各卡片的 `readAt` 一致时才显示额度读取时间，与 Nook 本轮查询时间 `checkedAt` 分开。
 
-只传展示所需的数值、时间、窗口名和匿名账号标识。邮箱、密钥、会话、项目路径和请求明细不得离开主机。两份摘要独立更新，任一读取失败不影响另一项。
+总量和分项均按 [allTokens](https://github.com/yetone/magpie/blob/v0.1.6618/internal/gui/assets/app.js#L19049) 计算 `input + output + cache_read + cache_write`。后两项合并为缓存，`reasoning` 已计入输出。调用次数取 `calls`，`total` 是明细条数。「今日」沿用所选电脑的 Magpie 账本和日界线。账本可能包含其他电脑同步的请求，各主机分开展示，避免重复计数。
+
+额度、用量、机器指标独立更新。某个接口不可用时，仅对应内容显示不可用。共享范围缩小时，已移除的数据随新快照清除。只下发[协议列出的摘要字段](PROTOCOL.md#ai-摘要)，账号原名、`pin`、邮箱、密钥、会话、路径和请求明细留在电脑上。
 
 ## 权限与数据边界
 

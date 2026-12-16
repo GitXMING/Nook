@@ -12,6 +12,10 @@ if (args is ["--help"] or ["-h"])
         nook-agent reset-name <编号>        恢复显示设备型号
         nook-agent unpair <编号> --confirm  撤销指定设备的全部通道授权
         nook-agent usb-on | usb-off         恢复或暂停 Nook 的 USB 转发
+        nook-agent magpie list              查询本机可选的匿名订阅编号
+        nook-agent magpie share <共享项...>  替换本机所有已配对屏幕的共享范围
+                                            可选 total、providers 和订阅编号，用空格分隔
+        nook-agent magpie off               停止采集与共享
         """);
     return 0;
 }
