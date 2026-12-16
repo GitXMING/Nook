@@ -5,6 +5,7 @@ data class DashboardState(
     val selectedId: String? = null,
     val aiChoices: Map<String, AiChoice> = emptyMap(),
     val theme: String = "midnight",
+    val layout: BoardLayout = BoardLayout(),
     val follow: Boolean = false,
     val batteryPercent: Int? = null,
     val plugged: Boolean = false,

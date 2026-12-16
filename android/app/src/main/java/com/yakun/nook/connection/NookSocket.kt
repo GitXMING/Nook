@@ -1,5 +1,6 @@
 package com.yakun.nook.connection
 
+import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -53,7 +54,9 @@ private val client by lazy {
         .build()
 }
 
-internal class Frame(val socket: WebSocket, val fingerprint: String, val text: String)
+internal class Frame(val socket: WebSocket, val fingerprint: String, val text: String) {
+    val receivedAtNanos = SystemClock.elapsedRealtimeNanos()
+}
 
 internal fun frames(address: InetAddress): Flow<Frame> = callbackFlow {
     lateinit var fingerprint: String

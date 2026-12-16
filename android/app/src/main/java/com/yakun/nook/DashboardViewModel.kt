@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.SystemClock
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 private val Context.dashboardPreferences by preferencesDataStore("dashboard")
 private val selectedHost = stringPreferencesKey("selected_host")
 private val selectedTheme = stringPreferencesKey("theme")
+private val boardLayout = stringPreferencesKey("board_layout")
 private fun accountKey(id: String) = stringPreferencesKey("ai_account_$id")
 private fun secondKey(id: String) = stringPreferencesKey("ai_second_$id")
 private fun providerKey(id: String) = stringPreferencesKey("ai_provider_$id")
@@ -33,10 +35,15 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     private val preferences = app.dashboardPreferences
     private val dashboard = MutableStateFlow<DashboardState?>(null)
     private var follow = false
+    private var foreground = false
+    private var sleepOwner: String? = null
+    private var listening = false
+    private var authoritySinceNanos = SystemClock.elapsedRealtimeNanos()
     val connections = HostConnections(app, viewModelScope)
     val state = dashboard.asStateFlow()
     val screenEvents = connections.screenEvents.filter { event ->
-        follow && event.id == state.value?.selectedId
+        listening && event.receivedAtNanos > authoritySinceNanos && event.id == state.value?.selectedId &&
+            (if (event.awake) event.id == sleepOwner else foreground)
     }
 
     init {
@@ -44,6 +51,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
             val saved = preferences.data.first()
             val theme = saved[selectedTheme] ?: "midnight"
             check(theme == "midnight" || theme == "twilight") { "Unknown Nook theme" }
+            val layout = saved[boardLayout]?.let { BoardLayout.decode(it) } ?: BoardLayout()
             combine(connections.state, app.batteryChanges()) { network, battery ->
                 network.copy(
                     batteryPercent = battery.percent,
@@ -62,10 +70,12 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 val removed = choices.keys.filter { id -> network.hosts.none { it.id == id } }
                 removed.forEach { saveAiChoice(it, AiChoice()) }
+                if (host?.id != previous?.selectedId) clearLinkedSleep()
                 dashboard.value = network.copy(
                     selectedId = host?.id,
                     aiChoices = if (removed.isEmpty()) choices else choices - removed.toSet(),
                     theme = previous?.theme ?: theme,
+                    layout = previous?.layout ?: layout,
                     follow = follow
                 )
                 if (host != null && host.id != selected) saveSelection(host.id)
@@ -78,6 +88,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
         val current = checkNotNull(state.value)
         // A menu or pager can finish a selection after that computer revoked this display.
         if (id == current.selectedId || current.hosts.none { it.id == id }) return
+        clearLinkedSleep()
         dashboard.value = current.copy(selectedId = id)
         saveSelection(id)
     }
@@ -111,17 +122,46 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { preferences.edit { it[selectedTheme] = id } }
     }
 
+    fun saveLayout(layout: BoardLayout) {
+        val encoded = layout.encode()
+        dashboard.value = checkNotNull(state.value).copy(layout = layout)
+        viewModelScope.launch { preferences.edit { it[boardLayout] = encoded } }
+    }
+
     fun setScreenPermission(enabled: Boolean) {
         if (enabled == follow) return
         follow = enabled
         dashboard.value = state.value?.copy(follow = enabled)
+        clearLinkedSleep()
+    }
+
+    fun setForeground(visible: Boolean) {
+        foreground = visible
+        if (visible) clearLinkedSleep() else updateListening()
+    }
+
+    fun recordLinkedSleep(id: String) {
+        sleepOwner = id
+    }
+
+    fun clearLinkedSleep() {
+        // Ignore events buffered before a page change, manual wake or return to Nook.
+        authoritySinceNanos = SystemClock.elapsedRealtimeNanos()
+        sleepOwner = null
+        updateListening()
+    }
+
+    private fun updateListening() {
+        val enabled = follow && (foreground || sleepOwner != null)
+        if (enabled == listening) return
+        listening = enabled
         val intent = Intent(app, ScreenLinkService::class.java)
         if (enabled) app.startForegroundService(intent) else app.stopService(intent)
     }
 
     override fun onCleared() {
         connections.close()
-        if (follow) app.stopService(Intent(app, ScreenLinkService::class.java))
+        if (listening) app.stopService(Intent(app, ScreenLinkService::class.java))
     }
 }
 

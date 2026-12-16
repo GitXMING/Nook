@@ -15,13 +15,15 @@ flowchart TD
     B --> G
 ```
 
-当前构建版本为 **v0.1.0**，v0.2 的[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)和[多订阅用量](../.agents/notes/proposed/usage-sources.md#验收记录)分别跟踪验收。下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
+当前构建版本为 **v0.1.0**。v0.2 的[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)和[多订阅用量](../.agents/notes/proposed/usage-sources.md#验收记录)已实现。v0.3–v0.4 已加入横屏适配、三套模板和本机编排。实机覆盖范围与待补验项见[横屏看板验收记录](../.agents/notes/proposed/android-widgets.md#验收记录)。
+
+下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
 
 | 阶段 | 计划交付 | 如何判断完成 |
 | --- | --- | --- |
 | v0.2 | [多屏独立授权](../.agents/notes/proposed/multi-display.md)与[多订阅用量](../.agents/notes/proposed/usage-sources.md)。先用现有管理入口支持逐台操作，解除 Mac mini 和 Codex 限制 | 同一电脑可同时服务多屏，撤销一台不影响另一台。切换电脑只看所选主机的摘要，服务商分项与总量口径清楚 |
 | v0.3 | [手机与平板横屏适配](../.agents/notes/proposed/android-widgets.md)。只做横屏，按可用宽高和长宽比调整综合看板、系统监控、AI 用量三套模板 | 不同尺寸和比例下均可配对、看清读数和操作设置。首页无需纵向滚动。各屏独立选模板和联动方式，首次配对后无需编排 |
-| v0.4 | [自由编排](../.agents/notes/proposed/android-widgets.md#自由编排)。按横屏可用空间调整网格，支持增删、移动、缩放和配置组件 | 各屏重启后保留自己的布局。调整尺寸后组件不重叠、操作可达。换主题不改布局，重复使用同一指标不增加连接和采集次数 |
+| v0.4 | [自由编排](../.agents/notes/proposed/android-widgets.md#自由编排)。每块屏幕只存一套布局，支持增删、移动、缩放和配置组件 | 各屏重启后保留自己的布局。切主机、换主题或临时重排不覆盖布局。越界、冲突不生效，重复使用同一指标不增加连接和采集次数 |
 | v0.5 | [桌面管理窗口](../.agents/notes/proposed/desktop-management.md)与[统计数据源管理](../.agents/notes/proposed/usage-sources.md)。保留托盘和无桌面命令行 | 设备、数据源和设置在各管理入口一致。新增真实数据源时复用同一套展示组件，分别验证其统计口径 |
 
 **后续评估**　单个组件跨电脑绑定、集中管理屏幕矩阵与同步主题、第三方组件扩展。先验证多屏独立工作，再决定集中编排的操作权限和配置归属。未选定的统计工具不列作已支持的数据源。
@@ -37,7 +39,7 @@ flowchart TD
 
 v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独立凭据，手机型号和本机别名只用于展示。缺设备或网络条件的项目按[待补验清单](../.agents/notes/proposed/multi-display.md#待补验)跟踪，继续推进可独立验证的提案。两端统一使用[协议 v3](PROTOCOL.md)，每秒发送完整快照，按这台电脑配置的共享范围提供 Magpie 摘要。涉及不兼容变更时同步替换两端读写入口，不给旧字段保留回退路径。
 
-实施时同步复核[验收矩阵](ACCEPTANCE.md#验收矩阵)。v0.2 重点核对 A2、A4、C1–C3、E1、E2 的授权、通道与机型条件，v0.3–v0.4 复核 A1、B1、B2、D1–D3 的布局和联动，v0.5 复核 E1、E2 的管理入口与生命周期。后续目标在各提案中，当前版本继续按现行契约验收。
+实施时同步复核[验收矩阵](ACCEPTANCE.md#验收矩阵)。v0.2 重点核对 A2、A4、C1–C3、E1、E2 的授权、通道与共享范围，v0.3–v0.4 复核 A1、B1–B5、C2、D1–D3 的布局和联动，v0.5 复核 E1、E2 的管理入口与生命周期。后续目标在各提案中，当前版本继续按现行契约验收。
 
 ## 近期优先事项
 
@@ -45,7 +47,7 @@ v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独�
 
 1. **验证跨平台启动与驻留**。在 Windows、Linux 和不同型号的 Mac 上分别发布、启动主机端，核对采样、配对、重连与退出。记录桌面版和无桌面版的差异。无图形环境需要能独立运行命令行版。
 2. **验证多主机切换**。用两台独立主机核对翻页、通道选择和亮灭屏归属。分别测试真实拔插、仅 Wi-Fi 和双通道都不可用时的恢复。
-3. **优化平板交互**。在相同设备和构建类型下分别测量每秒刷新、翻页和切换主题。对照帧耗时和内存变化，确认优化没有破坏 60 秒曲线和断线提示。
+3. **验证横屏交互**。按[尺寸与比例](ACCEPTANCE.md#手机与平板横屏适配)核对模板、组件编辑和临时重排。在相同设备和构建类型下比较稳定刷新、重排、翻页与切换主题的帧耗时和内存。
 4. **验证长时间运行**。记录连续运行与息屏待机时的连接、内存和电量。区分未收到主机事件和收到事件后未执行联动，见 D3。
 
 ## 代码入口
@@ -56,7 +58,8 @@ v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独�
 | Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 按[本机设置](../host/Nook.Core/UsageSharing.cs)读取订阅窗口和今日用量。[AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4 |
 | 配对、USB 与 Wi-Fi | [NookServer](../host/Nook.Core/Network/NookServer.cs)、[UsbBridge](../host/Nook.Core/UsbBridge.cs)、[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) | A2、C1、C3 |
 | 主机端生命周期 | [Agent](../host/Nook.Core/Agent.cs) 由 [桌面版](../host/Nook.Desktop/App.cs) 和 [命令行版](../host/Nook.Agent/Program.cs) 共用 | A1、A5、E1、E2 |
-| 平板显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |
+| Android 显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |
+| 看板布局 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 负责网格、重排和布局校验，[BoardEditor](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 处理编辑与分页。选择模板或完成编辑时由 `DashboardViewModel.saveLayout` 写入本机 | B3–B5、C2 |
 
 ## 提交改动
 

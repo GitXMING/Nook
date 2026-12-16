@@ -49,7 +49,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AiPanel(ai: AiSummary, now: Long, choice: AiChoice, onSelect: (AiChoice) -> Unit, modifier: Modifier) {
+internal fun AiPanel(
+    ai: AiSummary,
+    now: Long,
+    choice: AiChoice,
+    onSelect: (AiChoice) -> Unit,
+    modifier: Modifier,
+    usageOnly: Boolean = false,
+) {
     val style = LocalStyle.current
     if (ai.checkedAt == null) {
         Box(modifier, contentAlignment = Alignment.CenterStart) {
@@ -88,6 +95,9 @@ internal fun AiPanel(ai: AiSummary, now: Long, choice: AiChoice, onSelect: (AiCh
                     ) {
                         Label("今日总用量", 15, Modifier.weight(1f), FontWeight.Bold)
                         TokenCount(ai.total)
+                        if (usageOnly && ai.total != null) {
+                            Label("${compactCount(ai.total.calls)} 次调用", 15, Modifier.padding(start = 12.dp))
+                        }
                     }
                 }
             }
@@ -187,7 +197,7 @@ private fun Subscription(
     }
 }
 
-private fun quotaStatus(windows: List<QuotaWindow>?) = if (windows == null) "额度暂不可用" else "暂无额度窗口"
+internal fun quotaStatus(windows: List<QuotaWindow>?) = if (windows == null) "额度暂不可用" else "暂无额度窗口"
 
 @Composable
 private fun ProviderRow(providers: List<ProviderUsage>?, selected: String?, onSelect: (String) -> Unit) {
@@ -219,7 +229,7 @@ private fun TokenCount(usage: Usage?) {
 }
 
 @Composable
-private fun <T> Picker(
+internal fun <T> Picker(
     items: List<T>,
     selected: T,
     modifier: Modifier,
@@ -273,7 +283,7 @@ private fun MainWindow(window: QuotaWindow, narrow: Boolean) {
 }
 
 @Composable
-private fun CompactWindow(window: QuotaWindow, showReset: Boolean) {
+internal fun CompactWindow(window: QuotaWindow, showReset: Boolean) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(window.name, 16, Modifier.weight(1f), FontWeight.Medium)
@@ -408,7 +418,7 @@ private fun DetailCount(name: String, value: Long) {
     }
 }
 
-private fun compactCount(value: Long): String = when {
+internal fun compactCount(value: Long): String = when {
     value >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", value / 1e9)
     value >= 1_000_000L -> String.format(Locale.US, "%.1fM", value / 1e6)
     value >= 10_000L -> String.format(Locale.US, "%.1fk", value / 1e3)
@@ -425,7 +435,7 @@ private val dayTime = DateTimeFormatter.ofPattern("E HH:mm", Locale.SIMPLIFIED_C
 
 private fun resetLabel(millis: Long) = dayTime.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())) + " 重置"
 
-private fun updateLabel(millis: Long, now: Long): String {
+internal fun updateLabel(millis: Long, now: Long): String {
     val minutes = (now - millis) / 60_000
     return when {
         minutes < 1 -> "刚刚更新"

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.dp
@@ -47,7 +49,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
-private fun clock(millis: Long) = timeFormat.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+internal fun clock(millis: Long) = timeFormat.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
 @Composable
 internal fun Header(
@@ -59,41 +61,60 @@ internal fun Header(
     onAdd: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().height(58.dp).padding(start = 28.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Brand()
-        Rule(24)
-        if (page == Page.Dashboard) {
-            val active = state.hosts.first { it.id == state.selectedId }
-            HostMenu(state.hosts, active, onSelect, onAdd)
-            if (state.hosts.size > 1) {
-                Spacer(Modifier.width(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.hosts.forEach {
-                        val alpha = if (it.id == active.id) 1f else 0.24f
-                        Spacer(Modifier.size(8.dp).background(Color.White.copy(alpha), CircleShape))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val width = maxWidth / scale
+        val height = if (maxHeight < 480.dp) 48.dp else 58.dp
+        val compact = width < 900.dp
+        val showClock = width >= 420.dp
+        Row(
+            Modifier.fillMaxWidth().height(height)
+                .padding(start = if (compact) 16.dp else 28.dp, end = if (compact) 4.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (width >= 720.dp && height / scale >= 34.dp) {
+                Brand()
+                Rule(if (compact) 14 else 24)
+            }
+            if (page == Page.Dashboard) {
+                val active = state.hosts.first { it.id == state.selectedId }
+                Row(
+                    Modifier.weight(1f).padding(end = if (showClock) 12.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HostMenu(state.hosts, active, onSelect, onAdd, Modifier.weight(1f, fill = false))
+                    val dotsWidth = 24.dp + 8.dp * (state.hosts.size * 2 - 1)
+                    if (state.hosts.size > 1 && width >= 900.dp + dotsWidth) {
+                        Spacer(Modifier.width(24.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.hosts.forEach {
+                                val alpha = if (it.id == active.id) 1f else 0.24f
+                                Spacer(Modifier.size(8.dp).background(Color.White.copy(alpha), CircleShape))
+                            }
+                        }
                     }
+                    Rule(if (compact) 10 else 22)
+                    Connection(active, compact, width < 340.dp)
                 }
+            } else {
+                Label(if (page == Page.Settings) "设置" else "添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
             }
-            Rule(22)
-            Connection(active)
-        } else {
-            Label(if (page == Page.Settings) "设置" else "添加电脑", 19, weight = FontWeight.Medium)
-        }
-        Spacer(Modifier.weight(1f))
-        Label(remember(now) { clock(now) }, 21, weight = FontWeight.Bold)
-        Rule(17)
-        Battery(state.batteryPercent, state.plugged, state.charging)
-        Rule(10)
-        if (page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)) {
-            IconButton(onClick = onSettings) {
-                Symbol(R.drawable.ic_settings, 25.dp, description = "设置")
+            if (showClock) {
+                Label(remember(now) { clock(now) }, if (compact) 18 else 21, weight = FontWeight.Bold)
+                Rule(if (compact) 8 else 17)
             }
-        } else {
-            IconButton(onClick = onClose) {
-                Symbol(R.drawable.ic_close, 22.dp, description = "关闭")
+            if (width >= 560.dp) {
+                Battery(state.batteryPercent, state.plugged, state.charging)
+                Rule(if (compact) 8 else 10)
+            }
+            if (page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)) {
+                IconButton(onClick = onSettings) {
+                    Symbol(R.drawable.ic_settings, 25.dp, description = "设置")
+                }
+            } else {
+                IconButton(onClick = onClose) {
+                    Symbol(R.drawable.ic_close, 22.dp, description = "关闭")
+                }
             }
         }
     }
@@ -124,22 +145,22 @@ private fun Rule(padding: Int) {
 }
 
 @Composable
-private fun HostMenu(hosts: List<Host>, active: Host, onSelect: (String) -> Unit, onAdd: () -> Unit) {
+private fun HostMenu(hosts: List<Host>, active: Host, onSelect: (String) -> Unit, onAdd: () -> Unit, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         Row(
             Modifier.height(48.dp).clickable { open = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Symbol(R.drawable.ic_monitor, 21.dp)
-            Label(active.name, 18, Modifier.widthIn(max = 164.dp), FontWeight.Medium)
+            Label(active.name, 18, Modifier.weight(1f, fill = false).widthIn(max = 164.dp), FontWeight.Medium)
             Symbol(R.drawable.ic_expand, 16.dp)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             hosts.forEach { host ->
                 DropdownMenuItem(
-                    text = { Label(host.name, 17) },
+                    text = { Text(host.name, fontSize = 17.sp, style = numberStyle) },
                     leadingIcon = { Symbol(R.drawable.ic_monitor) },
                     trailingIcon = { if (host.id == active.id) Symbol(R.drawable.ic_check) },
                     onClick = {
@@ -167,18 +188,22 @@ internal val Transport.label: String get() = when (this) {
 }
 
 @Composable
-private fun Connection(host: Host) {
+private fun Connection(host: Host, compact: Boolean, statusOnly: Boolean) {
     val (color, text) = when {
         host.transport == null -> {
             val last = host.history.lastOrNull()
-            MaterialTheme.colorScheme.error to if (last == null) "离线" else "离线 · 最后更新 ${clock(last.at)}"
+            MaterialTheme.colorScheme.error to when {
+                last == null || statusOnly -> "离线"
+                compact -> "离线 · ${clock(last.at)}"
+                else -> "离线 · 最后更新 ${clock(last.at)}"
+            }
         }
-        host.asleep -> Color(0xFFFFCF97) to "${host.transport.label} · 已休眠"
-        else -> Color(0xFF64F8A2) to "${host.transport.label} 已连接"
+        host.asleep -> Color(0xFFFFCF97) to if (statusOnly) "已休眠" else "${host.transport.label} · 已休眠"
+        else -> Color(0xFF64F8A2) to if (statusOnly) "已连接" else "${host.transport.label} 已连接"
     }
     Spacer(Modifier.size(9.dp).background(color, CircleShape))
-    Spacer(Modifier.width(10.dp))
-    Label(text, 17)
+    Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
+    Label(text, if (compact) 15 else 17)
 }
 
 @Composable

@@ -19,8 +19,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,7 +37,7 @@ import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.security.SecureRandom
 
-data class ScreenEvent(val id: String, val awake: Boolean)
+data class ScreenEvent(val id: String, val awake: Boolean, val receivedAtNanos: Long)
 
 class HostConnections(context: Context, scope: CoroutineScope) {
     private class Link(val host: Host, val transport: Transport, val socket: WebSocket) {
@@ -49,7 +49,16 @@ class HostConnections(context: Context, scope: CoroutineScope) {
 
     private class PairedHost(val record: PairRecord) {
         var state = record.host
+        @Volatile
+        var sourceSinceNanos = SystemClock.elapsedRealtimeNanos()
+            private set
         var source: Link? = null
+            set(value) {
+                if (field === value) return
+                sourceSinceNanos = SystemClock.elapsedRealtimeNanos()
+                field = value
+                Log.i("Nook", "Active transport: ${value?.transport ?: "offline"}")
+            }
         var error: String? = null
     }
 
@@ -69,9 +78,12 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     private var error: String? = null
 
     private val dashboard = MutableStateFlow<DashboardState?>(null)
-    private val events = MutableSharedFlow<ScreenEvent>(extraBufferCapacity = 8)
+    private val events = MutableSharedFlow<Pair<PairedHost, ScreenEvent>>(extraBufferCapacity = 8)
     val state = dashboard.filterNotNull()
-    val screenEvents: Flow<ScreenEvent> = events.asSharedFlow()
+    // The source can switch twice while an event waits for the main thread.
+    val screenEvents: Flow<ScreenEvent> = events.mapNotNull { (host, event) ->
+        event.takeIf { it.receivedAtNanos > host.sourceSinceNanos }
+    }
 
     init {
         owner.launch {
@@ -130,7 +142,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         if (id !in pairedHosts) return
         val remaining = (pairedHosts - id).values.map { it.record }
         if (!accessStore("无法移除配对") { store.save(remaining) }) return
-        pairedHosts.remove(id)
+        pairedHosts.remove(id)?.source = null
         // Retire both links under the lock so queued frames cannot revoke a later pairing.
         links.filter { it.id == id }.forEach(::disconnect)
         error = message
@@ -203,7 +215,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
                             pairedHosts[host.id]?.let { opened.socket.send(request("auth", it.record.token, model)) }
                             publish()
                         } else if (current in links) {
-                            receive(current, type, message)
+                            receive(current, type, message, frame.receivedAtNanos)
                         }
                     }
                 }
@@ -227,7 +239,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         }
     }
 
-    private suspend fun receive(link: Link, type: String, message: JSONObject) {
+    private suspend fun receive(link: Link, type: String, message: JSONObject, receivedAtNanos: Long) {
         when (type) {
             "paired" -> completePairing(link)
             "revoked" -> {
@@ -247,11 +259,11 @@ class HostConnections(context: Context, scope: CoroutineScope) {
             "snapshot" -> update(link, message)
             "screen" -> {
                 val host = pairedHosts[link.id] ?: return
-                if (host.source !== link) return
+                if (host.source !== link || receivedAtNanos <= host.sourceSinceNanos) return
                 val awake = message.get("awake") as? Boolean ?: throw JSONException("Invalid screen event")
                 host.state = host.state.copy(asleep = !awake)
                 publish()
-                events.emit(ScreenEvent(link.id, awake))
+                events.emit(host to ScreenEvent(link.id, awake, receivedAtNanos))
             }
             else -> throw JSONException("Unknown message")
         }
@@ -290,7 +302,6 @@ class HostConnections(context: Context, scope: CoroutineScope) {
     }
 
     private fun selectSource(host: PairedHost, link: Link?) {
-        if (host.source !== link) Log.i("Nook", "Active transport: ${link?.transport ?: "offline"}")
         host.source = link
         if (link == null) {
             // A display event could be missed while both links are down.

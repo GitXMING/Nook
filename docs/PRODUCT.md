@@ -1,6 +1,6 @@
 # Nook 产品与技术决策
 
-Nook 让用户在桌边一眼看清电脑的负载、连接状态和数据是否仍在更新。一台电脑可同时连接多块 Android 屏幕，每块屏幕也能切换已配对的电脑。当前布局以横屏平板为基准。
+Nook 让用户在桌边一眼看清电脑的负载、连接状态和数据是否仍在更新。一台电脑可同时连接多块 Android 屏幕，每块屏幕也能切换已配对的电脑。手机和平板共用横屏看板。
 
 [使用说明](../README.md) · [开发路线](DEVELOPMENT.md) · [界面规范](../DESIGN.md) · [验收规范](ACCEPTANCE.md) · [通信协议](PROTOCOL.md)
 
@@ -14,11 +14,11 @@ flowchart LR
     C -->|"WebSocket over TLS"| D["旧手机 · 今日用量"]
 ```
 
-**规划中的桌边矩阵**　上图展示各屏独立选择内容的目标。当前电脑已统一采集数据，逐台授权，各屏可分别选电脑、主题和联动方式。后续通过模板和自由编排，让平板常驻系统曲线，一台旧手机看订阅额度，另一台看今日用量。
+**多屏看板**　电脑统一采集，逐台授权。每块屏幕独立选择电脑、布局、主题和联动方式。上图是一种摆法，平板常驻系统曲线，两台旧手机分别看订阅额度和今日用量。
 
-**手机和平板只做横屏**　计划在同一个 Android 应用中按可用宽高和长宽比调整布局。小屏优先看清当前值和连接状态，宽屏让曲线展开，空间充足时并排展示多个订阅。配对、设置和组件编辑也沿用横屏。详见[横屏看板与组件编排](../.agents/notes/proposed/android-widgets.md)。
+**手机和平板只做横屏**　同一个 Android 应用按可用宽高和系统字号调整布局。小屏优先看清当前值和连接状态，宽屏让曲线展开，空间充足时并排展示多个订阅。配对与设置也沿用横屏。详见[横屏看板与组件编排](../.agents/notes/proposed/android-widgets.md)。
 
-| 谁来决定 | 规划中的职责 |
+| 谁来决定 | 职责 |
 | --- | --- |
 | 电脑 | 管理每台显示设备的授权、连接和可提供的数据。每台电脑都能接入自己的 Magpie，桌面窗口与命令行共用采集和管理逻辑 |
 | 手机或平板 | 选择电脑、主题、布局与屏幕联动方式。可直接用综合看板、系统监控、AI 用量模板，也可自行增删、摆放和配置组件 |
@@ -31,11 +31,11 @@ flowchart LR
 以下为当前实现，实机验证范围见[运行条件](../README.md#运行条件)。
 
 - Android 使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。电脑端可从托盘、管理窗口或命令行逐台确认配对、改名或撤销授权。
-- 每块屏幕一次看一台电脑，左右滑动切换。开启联动后，屏幕亮灭跟随支持显示事件的选中电脑，即使 USB 线接在另一台电脑上。
+- 每块屏幕一次看一台电脑，左右滑动切换。开启[联动](#多主机双通道与亮灭屏)后，前台应用可跟随选中电脑息屏，即使 USB 线接在另一台电脑上。
 - 多台设备可以同时通过 USB 接入，也能与 Wi-Fi 设备混用。每块屏幕独立选择通道，优先使用 USB。拔线后有可用的 Wi-Fi 通道即可接续，插回后自动转回 USB。切换通道不改变选中的电脑。
 - 每台电脑都可以从本机 Magpie 共享[订阅额度与今日用量](#订阅额度与今日用量)。默认关闭。电脑用户分别决定是否共享今日总量、服务商分项，以及哪些订阅的额度。
-- 两个内置主题共用页面、数据和交互。主题是平板的全局偏好，切换电脑时保持不变。
-- 平板电量和充电状态来自 Android 系统。看板不控制充电策略，也不提供远程命令执行或无线调试入口。
+- 每块屏幕只保存[一套布局](#模板与自定义布局)和一个主题。切换电脑只换数据，时钟、电量和充电状态始终来自 Android 本机。
+- 看板不控制充电策略，也不提供远程命令执行或无线调试入口。
 
 ## 运行环境
 
@@ -43,13 +43,13 @@ flowchart LR
 
 ## 技术栈
 
-Android 界面使用 Compose。首页按主机分页，每页有三个实时指标区。启用共享后，页面增加低频更新的 AI 用量区。两类数据独立采集，用真机数据检查重绘成本。
+Android 界面使用 Compose。首页按主机分页，模板和自定义组件共用各台电脑的快照。机器指标和 AI 用量独立采集，增删组件不会新建连接或触发查询。
 
 | 部分 | 技术选型 | 取舍 |
 | --- | --- | --- |
 | 平板 | Kotlin、Jetpack Compose、Material 3、`NookTheme`，`minSdk 27` | 单台直接渲染，多台用 [HorizontalPager](https://developer.android.com/develop/ui/compose/layouts/pager) 按主机翻页，用 [Canvas](https://developer.android.com/develop/ui/compose/graphics/draw/overview) 画短时曲线。通过系统窗口控制实现沉浸式全屏。 |
 | 状态与网络 | AndroidX ViewModel、Coroutines、StateFlow、OkHttp WebSocket | 按主机保存最新快照，指标、连接、额度独立更新。连接归应用管理，页面重建不重复连接。 |
-| 平板本地 | DataStore、Android Keystore | 保存主题标识、已配对主机和上次选择的主机。密钥由 Keystore 保护。曲线保留在内存，不建历史数据库。 |
+| Android 本地 | DataStore、Android Keystore | 保存布局、主题、已配对主机、上次选择的主机及各主机的用量展示选择。配对密钥由 Keystore 保护。曲线只保留在内存。 |
 | 主机核心 | .NET 11、C#、[Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)、Kestrel | `Nook.Core` 负责采样、Magpie、配对、传输和屏幕事件。`System.Text.Json` 源生成协议帧，外部摘要按所需字段读取。 |
 | 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、逐台管理、Magpie 共享和 USB 控制。无托盘的图形环境提供管理窗口。 |
 | 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态、管理设备、调整共享范围和控制 USB 转发。两种入口共享身份和配置，同一用户一次运行一个主机端。 |
@@ -70,20 +70,35 @@ Android 界面使用 Compose。首页按主机分页，每页有三个实时指�
 
 ### 主题切换
 
-1. 首次启动默认「暗夜」`midnight`。在「设置 → 外观 → 主题」显示两套主题的缩略图、名称和选中状态。
+1. 首次启动默认「暗夜」`midnight`。设置页的「主题」显示两套主题的缩略图、名称和选中状态。
 2. 点选后立即应用到首页、设置和所有主机页面。主题偏好只保存稳定标识 `midnight` 或 `twilight`。冷启动先读取 DataStore，再展示所选主题，避免先闪过暗夜。
 3. 切换时保留当前页、主机、连接、曲线历史和 Magpie 摘要。换主题不触发重连、数据请求或亮灭屏。
 4. 主题由用户手动选择，切换主机时沿用平板的当前主题。
 
 在应用根部使用 `NookTheme`，用 Material 3 的 `MaterialTheme` 管理通用颜色、字体和形状，通过 `CompositionLocal` 提供背景、图标、曲线、填充、端点和额度条样式。采样与连接逻辑独立于主题。新增同类主题时，补齐样式和预览资源并注册到主题列表即可，无需复制页面或更改主机端协议。
 
+### 模板与自定义布局
+
+首次配对后显示「综合看板」。在「设置 → 看板」切换模板。长按看板空白处或点设置中的「编辑布局」开始编排。
+
+| 布局 | 当前电脑可见的内容 |
+| --- | --- |
+| 综合看板 | CPU、内存和双向网速。收到 AI 摘要后增加用量区，未共享时机器指标铺满整宽。已启用但读取失败时保留相应区域 |
+| 系统监控 | 始终显示三项机器指标，不展示 AI 摘要 |
+| AI 用量 | 全宽展示已共享的额度、用量和调用次数。首份快照前提示等待，收到快照但未共享时明确提示。采集中、读取失败和无数据分别显示 |
+| 自定义 | 按保存的网格显示组件。切换电脑或收窄共享范围时保留位置和筛选条件，缺少相应数据的组件显示状态，不借用其他电脑的读数 |
+
+[编辑器](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt)支持增删、移动和缩放。点按[组件](../android/app/src/main/java/com/yakun/nook/ui/TileContent.kt)可配置网速方向、额度或用量。额度按服务商、订阅、窗口逐级选择。自动选择优先沿用这台电脑选中的订阅，其次取筛选范围内的第一项。指定订阅或窗口后，缺失时提示不可用。Token 和调用次数可看总量或指定服务商，不能归到某个订阅。
+
+每块屏幕只保留当前模板或一份自定义布局。选定模板或编辑后点「完成」，[DashboardViewModel.saveLayout](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 将布局写入本机 DataStore 的 `board_layout`，取消编辑不写入。改用模板会先要求确认替换已有的自定义布局，不另存副本。窗口或字号变化时，[BoardLayout.arrange](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 临时重排，格数少于组件数时分页展示。恢复原尺寸即可恢复原布局。
+
 ### 首页与交互
 
-- **顶栏**固定显示 Nook、当前主机名、多主机时的分页位置、当前通道与连接状态、平板时间、电量、充电状态和设置入口。通道标识跟随选中的电脑。
-- **机器指标**突出 CPU、内存和网速当前值，收发方向和单位分开标明。主机未开启共享时，曲线使用整行宽度。点主机名或横滑可切换电脑。
-- **AI 用量**由 [AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示所选电脑允许共享的内容。额度按服务商和匿名账号区分，空间充足时可并排看两个订阅。点「明细」查看各窗口的剩余比例、可用的重置时间和用量明细。切换订阅只改变额度展示，选择服务商分项不改变全机总量。各屏独立选择。
+- **顶栏**保留当前主机、连接状态和设置入口。空间允许时显示通道、分页位置、品牌、本机时间、电量和充电状态。点主机名或横滑切换电脑，编辑时暂停横滑切换。
+- **机器指标**突出 CPU、内存和网速当前值，收发方向和单位分开标明。小组件优先显示读数，空间足够时显示曲线。
+- **模板中的 AI 面板**由 [AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示所选电脑允许共享的内容。额度按服务商和匿名账号区分，空间充足时可并排看两个订阅。点「明细」查看各窗口的剩余比例、重置时间和用量明细。每屏按主机记住订阅和服务商选择，切换分项不改变全机总量。
 - **共同规则**使用系统字体和等宽数字，异常状态同时给出文字提示。点击区域至少 48 dp，首页无需纵向滚动。启动、重新获得窗口焦点和系统导航栏恢复后均进入沉浸模式，边缘上滑临时显示三键。暮色的背景单独加载，指标刷新时不重复解码。
-- **交互反馈**新设备从「添加电脑」开始。主机离线时曲线留空缺，保留最后一次有效值并标明「离线 · 最后更新 21:35」。Magpie 的额度或用量接口不可用时，分别提示对应区域。机器曲线不受影响。
+- **交互反馈**新设备从「添加电脑」开始。主机断开时保留最后读数，标明离线，空间足够时显示最后更新时间。Magpie 的额度或用量接口不可用时，分别提示对应区域。机器曲线不受影响。
 
 ### 刷新与性能
 
@@ -137,14 +152,19 @@ flowchart TD
     W -->|否| O["保留上次读数，标记离线，不关屏"]
     U --> E{"收到选中主机在当前通道发来的新屏幕事件？"}
     L --> E
-    E -->|是| P["按联动设置处理明确的亮屏或息屏事件"]
-    E -->|否| I["保持平板亮灭状态"]
+    E -->|是| P{"已授权且处于可联动状态？"}
+    P -->|前台有焦点，收到息屏| K["MainActivity · 锁屏后记录触发主机"]
+    P -->|由同一主机联动锁屏，收到唤醒| R["MainActivity · 请求亮屏"]
+    P -->|不满足| I
+    E -->|否| I["保持本机亮灭状态"]
 ```
 
 - **主机选择**在翻页停稳后生效，按稳定设备标识记住选择。切至显示器已休眠的电脑时先显示「已休眠」，避免刚滑过去就黑屏。底层断开或休眠不自动跳页。
 - **通道切换**先验证新通道身份、取得快照，再把它设为当前来源。丢弃旧连接迟到的消息。USB 只对实际连接的电脑生效。若数据线接在第一台电脑上，平板选中第二台电脑，第二台仍通过 Wi-Fi 传输，第一台的休眠事件没有联动权限。
+- **事件时序**　[NookSocket](../android/app/src/main/java/com/yakun/nook/connection/NookSocket.kt) 在收帧时记录本机单调时间。[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 切换通道或撤销配对时让已排队的旧事件失效。回到前台或切换电脑后，只允许此后收到的事件触发联动。
 - **屏幕跟随**由 `PlatformMonitor` 识别显示器状态变化。macOS 使用 CoreGraphics，Windows 使用会话显示电源通知，Linux 在有相应能力时使用 X11 DPMS 或 GNOME Mutter。无显示器、接口不可用、初次采样均不生成亮灭事件。整机休眠可能来不及通知平板，断线不能推断为息屏。未收到的旧事件不补发。
-- **本机授权**默认关闭。开启时仅申请[设备管理员锁屏策略](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#lockNow())，由平板本机执行，运行时显示前台服务通知。关闭时撤销授权。手动锁屏后的亮屏仍遵守系统解锁要求。
+- **本机授权**默认关闭。开启时仅申请[设备管理员锁屏策略](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#lockNow())，由 Android 本机执行，运行时显示前台服务通知。离开应用暂停联动，关闭开关才撤销授权。
+- **联动归属**　仅前台且持有窗口焦点时可以跟随息屏。联动锁屏后，[DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 记录触发主机，允许同一台电脑的新事件唤醒。切换电脑、[用户离开](https://developer.android.com/reference/android/app/Activity#onUserLeaveHint())、撤权或[设备重新亮屏](https://developer.android.com/reference/android/content/Intent#ACTION_SCREEN_ON)时清除记录。手动锁屏不建立联动，设备仍遵守系统解锁要求。
 - **无线待机**单独验证。Android 8.1 [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) 可能暂停网络。USB 下 ADB 手动唤醒不代表长时间待机后仍能无线唤醒。
 
 ### 订阅额度与今日用量
@@ -152,7 +172,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["本机设置 · Agent.SetSharingAsync"] --> B{"UsageSharing.Enabled"}
-    B -->|关闭| C["snapshot.ai = null · 仅显示机器指标"]
+    B -->|关闭| C["snapshot.ai = null · 各布局按未共享处理"]
     B -->|启用| D["Agent.UpdateUsageAsync → Magpie.ReadAsync"]
     D -->|已选订阅| E["quotas · 只保留获准账号的额度"]
     D -->|总量或服务商分项| F["usage/requests · 只保留获准的汇总"]

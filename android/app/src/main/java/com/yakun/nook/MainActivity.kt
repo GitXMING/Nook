@@ -2,8 +2,11 @@ package com.yakun.nook
 
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.WindowManager
@@ -17,6 +20,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.yakun.nook.connection.ScreenEvent
 import com.yakun.nook.ui.NookApp
 import kotlinx.coroutines.launch
 
@@ -26,6 +30,12 @@ class MainActivity : ComponentActivity() {
     private val policies by lazy { requireNotNull(getSystemService(DevicePolicyManager::class.java)) }
     private val screenAdmin by lazy { ComponentName(this, ScreenAdmin::class.java) }
     private var wakeRequested = false
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // A manual wake can stop at the keyguard without resuming this activity.
+            dashboard.clearLinkedSleep()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,9 +50,8 @@ class MainActivity : ComponentActivity() {
         }
         // The Activity stays alive when the display sleeps. Only live, selected-host events
         // may wake it. Never interpret an exported launcher intent as a wake request.
-        lifecycleScope.launch {
-            dashboard.screenEvents.collect { applyScreenEvent(it.awake) }
-        }
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        lifecycleScope.launch { dashboard.screenEvents.collect(::applyScreenEvent) }
         setContent {
             val state by dashboard.state.collectAsStateWithLifecycle()
             state?.let {
@@ -50,6 +59,7 @@ class MainActivity : ComponentActivity() {
                     state = it,
                     onSelect = dashboard::select,
                     onSelectAi = dashboard::selectAi,
+                    onLayout = dashboard::saveLayout,
                     onTheme = dashboard::changeTheme,
                     onFollow = ::changeScreenPermission,
                     onPair = dashboard.connections::pair,
@@ -63,6 +73,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         dashboard.setScreenPermission(policies.isAdminActive(screenAdmin))
+        dashboard.setForeground(true)
         if (wakeRequested) {
             wakeRequested = false
             val keyguard = requireNotNull(getSystemService(KeyguardManager::class.java))
@@ -83,22 +94,36 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        dashboard.setForeground(false)
         setTurnScreenOn(false)
         super.onPause()
     }
 
-    private fun applyScreenEvent(awake: Boolean) {
+    override fun onUserLeaveHint() {
+        dashboard.clearLinkedSleep()
+        wakeRequested = false
+        super.onUserLeaveHint()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenOn)
+        super.onDestroy()
+    }
+
+    private fun applyScreenEvent(event: ScreenEvent) {
         if (!policies.isAdminActive(screenAdmin)) {
             dashboard.setScreenPermission(false)
             return
         }
-        if (requireNotNull(getSystemService(PowerManager::class.java)).isInteractive == awake) return
-        if (awake) {
+        if (requireNotNull(getSystemService(PowerManager::class.java)).isInteractive == event.awake) return
+        if (event.awake) {
+            if (wakeRequested) return
             wakeRequested = true
             setTurnScreenOn(true)
             startActivity(Intent(this, MainActivity::class.java))
-        } else {
+        } else if (hasWindowFocus()) {
             policies.lockNow()
+            dashboard.recordLinkedSleep(event.id)
         }
     }
 
