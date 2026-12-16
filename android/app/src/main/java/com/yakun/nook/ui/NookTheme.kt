@@ -2,6 +2,7 @@ package com.yakun.nook.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +11,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -44,6 +46,11 @@ internal data class NookStyle(
 ) {
     val colors = darkColorScheme(
         primary = line,
+        primaryContainer = line.copy(alpha = 0.15f),
+        onPrimaryContainer = line,
+        surfaceContainer = if (showGuides) Color(0xFF192426) else Color(0xFF132753),
+        outlineVariant = line.copy(alpha = 0.26f),
+        error = Color(0xFFFFA39E),
         onPrimary = background,
         background = background,
         surface = surface,
@@ -92,7 +99,9 @@ internal fun NookTheme(id: String, content: @Composable () -> Unit) {
     val style = themes.single { it.id == id }
     CompositionLocalProvider(LocalStyle provides style) {
         MaterialTheme(colorScheme = style.colors) {
-            Backdrop(style, Modifier.fillMaxSize(), content)
+            CompositionLocalProvider(LocalIndication provides ripple(color = style.line)) {
+                Backdrop(style, Modifier.fillMaxSize(), content)
+            }
         }
     }
 }

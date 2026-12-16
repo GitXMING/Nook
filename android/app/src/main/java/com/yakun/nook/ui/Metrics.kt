@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,17 +43,6 @@ internal enum class Metric(val title: String, val icon: Int) {
     CPU("CPU", R.drawable.ic_processor),
     MEMORY("内存", R.drawable.ic_memory),
     NETWORK("网络", R.drawable.ic_network),
-}
-
-@Composable
-internal fun Metrics(history: List<Sample>, modifier: Modifier) {
-    val style = LocalStyle.current
-    Column(modifier) {
-        Metric.entries.forEach { metric ->
-            if (style.showGuides && metric != Metric.CPU) HorizontalDivider(color = style.colors.outline)
-            MetricRow(metric, history, Modifier.weight(1f).fillMaxWidth())
-        }
-    }
 }
 
 @Composable

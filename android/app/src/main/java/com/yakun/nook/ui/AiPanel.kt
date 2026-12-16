@@ -1,7 +1,6 @@
 package com.yakun.nook.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,21 +10,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -34,11 +21,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yakun.nook.Account
 import com.yakun.nook.AiChoice
 import com.yakun.nook.AiSummary
-import com.yakun.nook.ProviderUsage
+import com.yakun.nook.Host
 import com.yakun.nook.QuotaWindow
 import com.yakun.nook.R
 import com.yakun.nook.Usage
@@ -49,82 +37,56 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AiPanel(
+internal fun NoUsage(host: Host) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Label(if (host.history.isEmpty()) "等待电脑数据" else "这台电脑未共享 AI 用量", 20)
+    }
+}
+
+@Composable
+internal fun QuotaPanel(
     ai: AiSummary,
     now: Long,
     choice: AiChoice,
     onSelect: (AiChoice) -> Unit,
+    onDetails: () -> Unit,
     modifier: Modifier,
-    usageOnly: Boolean = false,
 ) {
-    val style = LocalStyle.current
-    if (ai.checkedAt == null) {
-        Box(modifier, contentAlignment = Alignment.CenterStart) {
-            Label("${ai.source} · 采集中", 19, color = style.colors.onSurfaceVariant)
-        }
-        return
-    }
-    var details by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier) {
-        val scale = LocalDensity.current.fontScale
-        val wide = maxWidth / scale >= 400.dp
-        val spacious = maxHeight / scale >= 410.dp && maxWidth / scale >= 305.dp
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { details = true },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        if (!ai.accounts.isNullOrEmpty()) {
+            Quotas(ai.accounts, now, maxWidth / scale >= 400.dp, choice, onSelect, Modifier.fillMaxSize())
+        } else {
+            val title = when {
+                ai.checkedAt == null -> "采集中"
+                ai.shareQuotas -> if (ai.accounts == null) "额度暂不可用" else "暂无订阅"
+                ai.shareTotal -> updateLabel(ai.checkedAt, now)
+                ai.providers == null -> "服务商分项暂不可用"
+                ai.providers.isEmpty() -> "暂无服务商分项"
+                else -> "仅共享服务商分项"
+            }
+            Box(
+                Modifier.fillMaxSize().padding(end = 64.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Label(ai.source, if (spacious) 32 else 20, weight = FontWeight.Bold)
-                Label(updateLabel(ai.checkedAt, now), 14, Modifier.weight(1f), color = style.colors.onSurfaceVariant)
-                Label("明细", 15, color = style.colors.primary)
-            }
-            if (ai.shareQuotas) {
-                Quotas(ai.accounts, now, wide, choice, onSelect, Modifier.weight(1f).fillMaxWidth())
-                if (style.showGuides && (ai.shareTotal || ai.shareProviders)) {
-                    HorizontalDivider(color = style.colors.outline)
-                }
-            }
-            if (ai.shareTotal) {
-                if (ai.total != null && spacious) {
-                    Today(ai.total)
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = if (spacious) 56.dp else 28.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Label("今日总用量", 15, Modifier.weight(1f), FontWeight.Bold)
-                        TokenCount(ai.total)
-                        if (usageOnly && ai.total != null) {
-                            Label("${compactCount(ai.total.calls)} 次调用", 15, Modifier.padding(start = 12.dp))
-                        }
-                    }
-                }
-            }
-            if (ai.shareProviders) {
-                ProviderRow(ai.providers, choice.provider) { onSelect(choice.copy(provider = it)) }
+                Label(title, 16, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        Box(Modifier.align(Alignment.TopEnd)) {
+            NookAction("明细", onClick = onDetails)
+        }
     }
-    if (details) AiDetails(ai, now) { details = false }
 }
 
 @Composable
 private fun Quotas(
-    accounts: List<Account>?,
+    accounts: List<Account>,
     now: Long,
     wide: Boolean,
     choice: AiChoice,
     onSelect: (AiChoice) -> Unit,
     modifier: Modifier,
 ) {
-    if (accounts.isNullOrEmpty()) {
-        Box(modifier, contentAlignment = Alignment.CenterStart) {
-            Label(if (accounts == null) "额度暂不可用" else "暂无订阅", 17)
-        }
-        return
-    }
-
     val first = accounts.find { it.id == choice.accountId } ?: accounts.first()
     val second = if (wide && accounts.size > 1) {
         accounts.find { it.id == choice.secondId && it != first } ?: accounts.first { it != first }
@@ -132,12 +94,12 @@ private fun Quotas(
     // Selecting the other visible subscription swaps columns instead of duplicating it.
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         val column = Modifier.weight(1f).fillMaxHeight()
-        Subscription(accounts, first, now, column) { picked ->
+        Subscription(accounts, first, now, column, reserveDetailsSpace = second == null) { picked ->
             val other = second?.id ?: choice.secondId
             onSelect(choice.copy(accountId = picked.id, secondId = if (picked.id == other) first.id else other))
         }
         if (second != null) {
-            Subscription(accounts, second, now, column) { picked ->
+            Subscription(accounts, second, now, column, reserveDetailsSpace = true) { picked ->
                 val other = if (picked == first) second.id else first.id
                 onSelect(choice.copy(accountId = other, secondId = picked.id))
             }
@@ -151,20 +113,32 @@ private fun Subscription(
     account: Account,
     now: Long,
     modifier: Modifier,
+    reserveDetailsSpace: Boolean,
     onSelect: (Account) -> Unit,
 ) {
     val windows = account.windows
     BoxWithConstraints(modifier) {
-        val scale = LocalDensity.current.fontScale
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val height = (maxHeight - 48.dp) / scale
-        val narrow = maxWidth / scale < 310.dp
+        val large = maxWidth / scale >= 305.dp && height >= 220.dp
         val inline = height < 48.dp
         val showAge = height >= 115.dp && account.readAt != null
         val available = if (showAge) height - 22.dp else height
         val capacity = (available / 48.dp).toInt().coerceAtLeast(1)
         Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Picker(accounts, account, Modifier.weight(1f), { "${it.provider} · ${it.id.take(6)}" }, onSelect = onSelect)
+            Row(
+                Modifier.padding(end = if (reserveDetailsSpace) 64.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Picker(
+                    accounts, account, Modifier.weight(1f), { it.displayName }, R.drawable.ic_account,
+                    titleSize = if (large) 35 else if (inline) 16 else 23,
+                    menuLabel = { item ->
+                        if (accounts.count { it.provider == item.provider } > 1) "${item.displayName} · ${item.id}"
+                        else item.displayName
+                    },
+                    onSelect = onSelect,
+                )
                 if (inline) {
                     val window = windows?.firstOrNull()
                     if (window == null) {
@@ -186,7 +160,7 @@ private fun Subscription(
                 when {
                     inline -> windows?.firstOrNull()?.let { QuotaBar(it.remaining, 8) }
                     windows.isNullOrEmpty() -> Label(quotaStatus(windows), 16)
-                    windows.size == 1 && available >= 240.dp -> MainWindow(windows.single(), narrow)
+                    windows.size == 1 && available >= 130.dp -> MainWindow(windows.single(), large && available >= 200.dp)
                     else -> {
                         val resets = available >= 72.dp * windows.size
                         repeat(minOf(capacity, windows.size)) { CompactWindow(windows[it], resets) }
@@ -199,87 +173,26 @@ private fun Subscription(
 
 internal fun quotaStatus(windows: List<QuotaWindow>?) = if (windows == null) "额度暂不可用" else "暂无额度窗口"
 
-@Composable
-private fun ProviderRow(providers: List<ProviderUsage>?, selected: String?, onSelect: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (providers.isNullOrEmpty()) {
-            Label(if (providers == null) "服务商分项暂不可用" else "暂无服务商分项", 15)
-        } else {
-            val current = providers.find { it.provider == selected } ?: providers.first()
-            Picker(providers, current, Modifier.weight(1f), { it.provider }, "服务商分项") { onSelect(it.provider) }
-            TokenCount(current.usage)
-        }
-    }
-}
+internal val Account.displayName: String
+    get() = provider.replaceFirstChar { it.uppercaseChar() }
 
 @Composable
-private fun TokenCount(usage: Usage?) {
-    if (usage == null) {
-        Label("暂不可用", 15)
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(compactCount(usage.totalTokens), 19, weight = FontWeight.Bold)
-            Label("Token", 14, Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-internal fun <T> Picker(
-    items: List<T>,
-    selected: T,
-    modifier: Modifier,
-    label: (T) -> String,
-    caption: String? = null,
-    onSelect: (T) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = items.size > 1) { open = true },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f, fill = false)) {
-                if (caption != null) Label(caption, 13, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Label(label(selected), 16, weight = FontWeight.Medium)
-            }
-            if (items.size > 1) Symbol(R.drawable.ic_expand, 18.dp)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            items.forEach { item ->
-                DropdownMenuItem(
-                    text = { Label(label(item), 16) },
-                    trailingIcon = { if (item == selected) Symbol(R.drawable.ic_check) },
-                    onClick = {
-                        open = false
-                        onSelect(item)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MainWindow(window: QuotaWindow, narrow: Boolean) {
+private fun MainWindow(window: QuotaWindow, large: Boolean) {
     val style = LocalStyle.current
-    Label("${window.name}额度", 21, weight = FontWeight.Bold)
-    if (style.showGuides || narrow) Label("剩余", 18, color = style.colors.onSurfaceVariant)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!style.showGuides && !narrow) Label("剩余", 18, Modifier.padding(end = 13.dp))
-        Label(
-            percentage(window.remaining),
-            if (narrow) 51 else if (style.showGuides) 87 else 63,
-            color = style.quotaText,
-            weight = FontWeight.Bold,
-        )
+        Label("${window.name}额度", if (large) 21 else 16, weight = FontWeight.Bold)
+        Label("剩余", if (large) 16 else 14, Modifier.padding(start = 14.dp), color = style.colors.onSurfaceVariant)
     }
-    QuotaBar(window.remaining, if (style.segmentedBar) 20 else 10)
-    window.resetsAt?.let { Label(resetLabel(it), 16, color = style.colors.onSurfaceVariant) }
+    Label(
+        percentage(window.remaining),
+        if (!large) 51 else if (style.showGuides) 87 else 63,
+        color = style.quotaText,
+        weight = FontWeight.Bold,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(if (large) 9.dp else 5.dp)) {
+        QuotaBar(window.remaining, if (!style.segmentedBar) 10 else if (large) 20 else 12)
+        window.resetsAt?.let { Label(resetLabel(it), if (large) 16 else 14, color = style.colors.onSurfaceVariant) }
+    }
 }
 
 @Composable
@@ -298,7 +211,7 @@ internal fun CompactWindow(window: QuotaWindow, showReset: Boolean) {
 }
 
 @Composable
-private fun QuotaBar(percent: Double, height: Int) {
+internal fun QuotaBar(percent: Double, height: Int) {
     val style = LocalStyle.current
     Canvas(Modifier.fillMaxWidth().height(height.dp)) {
         val fraction = percent.toFloat() / 100f
@@ -324,97 +237,53 @@ private fun QuotaBar(percent: Double, height: Int) {
     }
 }
 
+internal fun totalTokens(count: Long): String = when {
+    count >= 100_000_000 -> String.format(Locale.US, "%.2f 亿", count / 1e8)
+    count >= 10_000 -> String.format(Locale.US, "%.2f 万", count / 1e4)
+    else -> count.toString()
+}
+
 @Composable
-private fun Today(today: Usage) {
-    val style = LocalStyle.current
-    val total = if (today.totalTokens >= 100_000_000) {
-        String.format(Locale.US, "%.2f 亿", today.totalTokens / 1e8)
-    } else {
-        String.format(Locale.US, "%,d", today.totalTokens)
-    }
-    Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Label("今日总用量", 21, weight = FontWeight.Bold)
+internal fun Today(today: Usage, width: Dp, height: Dp) {
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val total = totalTokens(today.totalTokens)
+    if (height < 108.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label(total, if (total.length > 8) 28 else 36, Modifier.alignByBaseline(), FontWeight.Bold)
-            Label("Token", 15, Modifier.alignByBaseline().padding(start = 7.dp), color = style.colors.onSurfaceVariant)
-            Label("${compactCount(today.calls)} 次调用", 15, Modifier.alignByBaseline().padding(start = 12.dp))
+            Label("今日用量", 14, Modifier.weight(1f))
+            Label(total, 18, weight = FontWeight.Bold)
+            Label("Token", 13, Modifier.padding(start = 4.dp), color = secondary)
+            if (width >= 350.dp) Label("${compactCount(today.calls)} 次调用", 14, Modifier.padding(start = 12.dp))
+        }
+        return
+    }
+    val spacious = height >= 140.dp && width >= 305.dp
+    val tall = spacious && height >= 165.dp
+    Column(
+        Modifier.fillMaxSize().padding(top = if (tall) 16.dp else 5.dp, bottom = if (tall) 6.dp else 0.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("今日总用量", if (spacious) 21 else 16, Modifier.weight(1f), FontWeight.Bold)
+            Label("${compactCount(today.calls)} 次调用", if (spacious) 16 else 14, color = secondary)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            val size = if (spacious) 40 else 29
+            Label(total, if (total.length > 9) size - 8 else size, Modifier.alignByBaseline(), FontWeight.Bold)
+            Label("Token", if (spacious) 18 else 14, Modifier.alignByBaseline().padding(start = 8.dp), color = secondary)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            UsageCount("输入", today.input)
-            UsageCount("输出", today.output)
-            UsageCount("缓存", today.cached)
+            UsageCount("输入", today.input, spacious)
+            UsageCount("输出", today.output, spacious)
+            UsageCount("缓存", today.cached, spacious)
         }
     }
 }
 
 @Composable
-private fun UsageCount(label: String, count: Long) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Label(label, 14, color = LocalStyle.current.colors.onSurfaceVariant)
-        Label(compactCount(count), 15, Modifier.padding(start = 4.dp), FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun AiDetails(ai: AiSummary, now: Long, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Label("${ai.source} · 明细", 21, weight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (ai.shareQuotas) {
-                    Label("订阅额度", 18, weight = FontWeight.Bold)
-                    if (ai.accounts.isNullOrEmpty()) {
-                        Label(if (ai.accounts == null) "额度暂不可用" else "暂无订阅", 16)
-                    } else {
-                        ai.accounts.forEach { account ->
-                            Column {
-                                Label("${account.provider} · ${account.id}", 16, weight = FontWeight.Medium)
-                                account.readAt?.let { Label(updateLabel(it, now), 14, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            }
-                            if (account.windows.isNullOrEmpty()) {
-                                Label(quotaStatus(account.windows), 16)
-                            } else {
-                                account.windows.forEach { CompactWindow(it, showReset = true) }
-                            }
-                        }
-                    }
-                }
-                if (ai.shareTotal) {
-                    if (ai.total == null) Label("今日总用量暂不可用", 16) else UsageDetails("今日总用量", ai.total)
-                }
-                if (ai.shareProviders) {
-                    if (ai.providers.isNullOrEmpty()) {
-                        Label(if (ai.providers == null) "服务商分项暂不可用" else "暂无服务商分项", 16)
-                    } else {
-                        ai.providers.forEach { UsageDetails("今日分项 · ${it.provider}", it.usage) }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Label("关闭", 16, color = MaterialTheme.colorScheme.primary) }
-        },
-    )
-}
-
-@Composable
-private fun UsageDetails(title: String, usage: Usage) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Label(title, 18, weight = FontWeight.Bold)
-        DetailCount("Token", usage.totalTokens)
-        DetailCount("输入", usage.input)
-        DetailCount("输出", usage.output)
-        DetailCount("缓存", usage.cached)
-        DetailCount("调用次数", usage.calls)
-    }
-}
-
-@Composable
-private fun DetailCount(name: String, value: Long) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Label(name, 15, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Label(String.format(Locale.US, "%,d", value), 16, weight = FontWeight.Medium)
+private fun UsageCount(label: String, count: Long, spacious: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (spacious) 4.dp else 1.dp)) {
+        Label(label, if (spacious) 16 else 13, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Label(compactCount(count), if (spacious) 24 else 18, weight = FontWeight.Bold)
     }
 }
 
@@ -425,7 +294,7 @@ internal fun compactCount(value: Long): String = when {
     else -> value.toString()
 }
 
-private fun percentage(remaining: Double): String = when {
+internal fun percentage(remaining: Double): String = when {
     remaining > 0 && remaining < 1 -> "<1%"
     remaining > 99 && remaining < 100 -> ">99%"
     else -> "${remaining.roundToInt()}%"
@@ -433,7 +302,7 @@ private fun percentage(remaining: Double): String = when {
 
 private val dayTime = DateTimeFormatter.ofPattern("E HH:mm", Locale.SIMPLIFIED_CHINESE)
 
-private fun resetLabel(millis: Long) = dayTime.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())) + " 重置"
+internal fun resetLabel(millis: Long) = dayTime.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())) + " 重置"
 
 internal fun updateLabel(millis: Long, now: Long): String {
     val minutes = (now - millis) / 60_000

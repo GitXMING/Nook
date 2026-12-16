@@ -1,15 +1,12 @@
 package com.yakun.nook.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,16 +18,40 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.yakun.nook.AiChoice
 import com.yakun.nook.AiSummary
+import com.yakun.nook.BoardTemplate
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Direction
 import com.yakun.nook.Host
+import com.yakun.nook.R
 import com.yakun.nook.Tile
 import com.yakun.nook.TileKind
 import java.util.Locale
 
+@get:DrawableRes
+internal val TileKind.icon: Int
+    get() = when (this) {
+        TileKind.Cpu -> R.drawable.ic_processor
+        TileKind.Memory -> R.drawable.ic_memory
+        TileKind.Network -> R.drawable.ic_network
+        TileKind.Quota -> R.drawable.ic_quota
+        TileKind.Tokens -> R.drawable.ic_tokens
+        TileKind.Calls -> R.drawable.ic_calls
+        TileKind.Clock -> R.drawable.ic_clock
+        TileKind.Battery -> R.drawable.ic_battery
+    }
+
 @Composable
-internal fun TileContent(tile: Tile, host: Host, state: DashboardState, now: Long, modifier: Modifier) {
+internal fun TileContent(
+    tile: Tile,
+    host: Host,
+    state: DashboardState,
+    now: Long,
+    modifier: Modifier,
+    onDetails: () -> Unit,
+    onSelectAi: (AiChoice) -> Unit,
+) {
     when (tile.kind) {
         TileKind.Cpu -> MetricRow(Metric.CPU, host.history, modifier)
         TileKind.Memory -> MetricRow(Metric.MEMORY, host.history, modifier)
@@ -38,9 +59,26 @@ internal fun TileContent(tile: Tile, host: Host, state: DashboardState, now: Lon
         else -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val height = maxHeight / scale
-            val wide = maxWidth / scale >= 300.dp
+            val width = maxWidth / scale
+            val wide = width >= 300.dp
             val size = if (wide && height >= 110.dp) 48 else 32
             val ai = host.ai
+            val roomForPicker = width >= 350.dp || width >= 235.dp && height >= 96.dp
+            if (tile.kind == TileKind.Quota && tile.provider == null) {
+                if (ai == null && state.layout.base == BoardTemplate.Usage) {
+                    NoUsage(host)
+                    return@BoxWithConstraints
+                }
+                if (ai != null && roomForPicker) {
+                    val choice = state.aiChoices[host.id] ?: AiChoice()
+                    QuotaPanel(ai, now, choice, onSelectAi, onDetails, Modifier.fillMaxSize())
+                    return@BoxWithConstraints
+                }
+            }
+            if (tile.kind == TileKind.Tokens && tile.provider == null && ai?.total != null && width >= 235.dp) {
+                Today(ai.total, width, height)
+                return@BoxWithConstraints
+            }
             Column(Modifier.fillMaxWidth()) {
                 when {
                     tile.kind == TileKind.Clock -> {
@@ -89,7 +127,7 @@ private fun QuotaTile(tile: Tile, ai: AiSummary, preferred: String?, now: Long, 
         Label(status, 17)
         return
     }
-    Label("${account.provider} · ${account.id.take(6)}", 14, weight = FontWeight.Bold)
+    Label(account.displayName, 15, weight = FontWeight.Bold)
     val windows = account.windows
     if (windows.isNullOrEmpty()) {
         Label(quotaStatus(windows), 17)
@@ -126,9 +164,12 @@ private fun UsageTile(tile: Tile, ai: AiSummary, now: Long, height: Dp, wide: Bo
         Label(status, 17)
         return
     }
-    val count = if (tokens) usage.totalTokens else usage.calls
-    val value = if (wide && count < 1_000_000_000_000L) String.format(Locale.US, "%,d", count) else compactCount(count)
-    Label(value, if (value.length > 10) 28 else 32, weight = FontWeight.Bold)
+    val value = when {
+        tokens -> totalTokens(usage.totalTokens)
+        wide && usage.calls < 1_000_000_000_000L -> String.format(Locale.US, "%,d", usage.calls)
+        else -> compactCount(usage.calls)
+    }
+    Label(value, if (value.length > 10 || (!wide && value.length > 7)) 26 else 32, weight = FontWeight.Bold)
     if (height >= 95.dp && ai.checkedAt != null) {
         Label(updateLabel(ai.checkedAt, now), 14, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -147,63 +188,62 @@ internal fun TileOptions(
         TileKind.Network, TileKind.Quota, TileKind.Tokens, TileKind.Calls -> true
         else -> false
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Label(tile.kind.title, 21, weight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                when (tile.kind) {
-                    TileKind.Network -> Picker(Direction.entries, draft.direction, Modifier.fillMaxWidth(), {
-                        when (it) {
-                            Direction.Both -> "下载和上传"
-                            Direction.Down -> "仅下载"
-                            Direction.Up -> "仅上传"
-                        }
-                    }, "网速方向") { draft = draft.copy(direction = it) }
-                    TileKind.Tokens, TileKind.Calls -> {
-                        val providers = host.ai?.providers.orEmpty().map { it.provider }
-                        Option("服务商", providers, draft.provider, "全部 · 跟随当前电脑") {
-                            draft = draft.copy(provider = it)
-                        }
-                    }
-                    TileKind.Quota -> {
-                        val accounts = host.ai?.accounts.orEmpty()
-                        Option("服务商", accounts.map { it.provider }, draft.provider, "自动 · 跟随当前电脑") {
-                            draft = draft.copy(provider = it, accountId = null, window = null)
-                        }
-                        if (draft.provider != null) {
-                            val subscriptions = accounts.filter { it.provider == draft.provider }
-                            Option("订阅账号", subscriptions.map { it.id }, draft.accountId) {
-                                draft = draft.copy(accountId = it, window = null)
-                            }
-                            if (draft.accountId != null) {
-                                val account = subscriptions.find { it.id == draft.accountId }
-                                Option("额度窗口", account?.windows.orEmpty().map { it.name }, draft.window) {
-                                    draft = draft.copy(window = it)
-                                }
-                            }
-                        }
-                    }
-                    else -> Unit
+    NookDialog(
+        title = tile.kind.title,
+        icon = tile.kind.icon,
+        onDismiss = onDismiss,
+        actions = {
+            NookAction("移除组件", ActionStyle.Danger, R.drawable.ic_trash, onClick = onRemove)
+            Spacer(Modifier.weight(1f))
+            if (configurable) {
+                NookAction("取消", ActionStyle.Quiet, onClick = onDismiss)
+                NookAction("应用", ActionStyle.Primary) { onApply(draft) }
+            } else {
+                NookAction("关闭", onClick = onDismiss)
+            }
+        },
+    ) {
+        when (tile.kind) {
+            TileKind.Network -> Picker(Direction.entries, draft.direction, Modifier.fillMaxWidth(), {
+                when (it) {
+                    Direction.Both -> "下载和上传"
+                    Direction.Down -> "仅下载"
+                    Direction.Up -> "仅上传"
+                }
+            }, R.drawable.ic_network, "网速方向") { draft = draft.copy(direction = it) }
+            TileKind.Tokens, TileKind.Calls -> {
+                val providers = host.ai?.providers.orEmpty().map { it.provider }
+                Option("服务商", R.drawable.ic_usage, providers, draft.provider, "全部 · 跟随当前电脑") {
+                    draft = draft.copy(provider = it)
                 }
             }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onRemove) { Text("移除组件", color = MaterialTheme.colorScheme.error) }
-                if (configurable) TextButton(onClick = onDismiss) { Text("取消") }
+            TileKind.Quota -> {
+                val accounts = host.ai?.accounts.orEmpty()
+                Option("服务商", R.drawable.ic_usage, accounts.map { it.provider }, draft.provider, "自动 · 跟随当前电脑") {
+                    draft = draft.copy(provider = it, accountId = null, window = null)
+                }
+                if (draft.provider != null) {
+                    val subscriptions = accounts.filter { it.provider == draft.provider }
+                    Option("订阅账号", R.drawable.ic_account, subscriptions.map { it.id }, draft.accountId) {
+                        draft = draft.copy(accountId = it, window = null)
+                    }
+                    if (draft.accountId != null) {
+                        val account = subscriptions.find { it.id == draft.accountId }
+                        Option("额度窗口", R.drawable.ic_quota, account?.windows.orEmpty().map { it.name }, draft.window) {
+                            draft = draft.copy(window = it)
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = {
-            if (configurable) TextButton(onClick = { onApply(draft) }) { Text("应用") }
-            else TextButton(onClick = onDismiss) { Text("关闭") }
-        },
-    )
+            else -> Unit
+        }
+    }
 }
 
 @Composable
 private fun Option(
     caption: String,
+    @DrawableRes icon: Int,
     items: List<String>,
     selected: String?,
     automatic: String = "自动",
@@ -217,5 +257,5 @@ private fun Option(
             in items -> it
             else -> "所选项不可用"
         }
-    }, caption) { if (it != selected) onSelect(it) }
+    }, icon, caption) { if (it != selected) onSelect(it) }
 }

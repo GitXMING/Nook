@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -30,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -38,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextGeometricTransform
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yakun.nook.DashboardState
@@ -50,6 +50,8 @@ import java.time.format.DateTimeFormatter
 
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
 internal fun clock(millis: Long) = timeFormat.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+
+internal fun headerHeight(height: Dp) = if (height < 480.dp) 48.dp else 58.dp
 
 @Composable
 internal fun Header(
@@ -64,7 +66,7 @@ internal fun Header(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val width = maxWidth / scale
-        val height = if (maxHeight < 480.dp) 48.dp else 58.dp
+        val height = headerHeight(maxHeight)
         val compact = width < 900.dp
         val showClock = width >= 420.dp
         Row(
@@ -96,6 +98,14 @@ internal fun Header(
                     Rule(if (compact) 10 else 22)
                     Connection(active, compact, width < 340.dp)
                 }
+            } else if (page == Page.Details) {
+                val active = state.hosts.single { it.id == state.selectedId }
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Label("用量明细", 19, weight = FontWeight.Bold)
+                    Rule(if (compact) 10 else 20)
+                    Label(active.name, 17, Modifier.weight(1f, fill = false).padding(end = 12.dp))
+                    Connection(active, compact, width < 520.dp)
+                }
             } else {
                 Label(if (page == Page.Settings) "设置" else "添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
             }
@@ -107,14 +117,14 @@ internal fun Header(
                 Battery(state.batteryPercent, state.plugged, state.charging)
                 Rule(if (compact) 8 else 10)
             }
-            if (page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)) {
-                IconButton(onClick = onSettings) {
-                    Symbol(R.drawable.ic_settings, 25.dp, description = "设置")
-                }
-            } else {
-                IconButton(onClick = onClose) {
-                    Symbol(R.drawable.ic_close, 22.dp, description = "关闭")
-                }
+            val settings = page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)
+            Box(
+                Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = if (settings) onSettings else onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (settings) Symbol(R.drawable.ic_settings, 25.dp, description = "设置")
+                else Symbol(R.drawable.ic_close, 22.dp, description = "关闭")
             }
         }
     }
@@ -149,35 +159,26 @@ private fun HostMenu(hosts: List<Host>, active: Host, onSelect: (String) -> Unit
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.height(48.dp).clickable { open = true },
+            Modifier.height(48.dp).clip(RoundedCornerShape(10.dp)).clickable { open = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Symbol(R.drawable.ic_monitor, 21.dp)
             Label(active.name, 18, Modifier.weight(1f, fill = false).widthIn(max = 164.dp), FontWeight.Medium)
-            Symbol(R.drawable.ic_expand, 16.dp)
+            ExpandIcon(open)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        NookMenu(open, { open = false }, width = 260.dp) {
             hosts.forEach { host ->
-                DropdownMenuItem(
-                    text = { Text(host.name, fontSize = 17.sp, style = numberStyle) },
-                    leadingIcon = { Symbol(R.drawable.ic_monitor) },
-                    trailingIcon = { if (host.id == active.id) Symbol(R.drawable.ic_check) },
-                    onClick = {
-                        open = false
-                        onSelect(host.id)
-                    },
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Label("添加电脑", 17) },
-                leadingIcon = { Symbol(R.drawable.ic_add) },
-                onClick = {
+                MenuChoice(host.name, R.drawable.ic_monitor, selected = host.id == active.id) {
                     open = false
-                    onAdd()
-                },
-            )
+                    onSelect(host.id)
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            MenuChoice("添加电脑", R.drawable.ic_add) {
+                open = false
+                onAdd()
+            }
         }
     }
 }

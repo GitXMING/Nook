@@ -90,13 +90,15 @@ Android 界面使用 Compose。首页按主机分页，模板和自定义组件�
 
 [编辑器](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt)支持增删、移动和缩放。点按[组件](../android/app/src/main/java/com/yakun/nook/ui/TileContent.kt)可配置网速方向、额度或用量。额度按服务商、订阅、窗口逐级选择。自动选择优先沿用这台电脑选中的订阅，其次取筛选范围内的第一项。指定订阅或窗口后，缺失时提示不可用。Token 和调用次数可看总量或指定服务商，不能归到某个订阅。
 
-每块屏幕只保留当前模板或一份自定义布局。选定模板或编辑后点「完成」，[DashboardViewModel.saveLayout](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 将布局写入本机 DataStore 的 `board_layout`，取消编辑不写入。改用模板会先要求确认替换已有的自定义布局，不另存副本。窗口或字号变化时，[BoardLayout.arrange](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 临时重排，格数少于组件数时分页展示。恢复原尺寸即可恢复原布局。
+看板和编辑器使用同一画布、组件和分页。进入编辑后仅替换顶栏、叠加网格和操作框。编辑期间读数继续刷新，组件集合保持稳定。添加组件只用空位，配置、移除、移动或缩放只影响选中的组件。
+
+每块屏幕只保留当前模板或一份自定义布局。选择模板或确认实际改动时，[DashboardViewModel.saveLayout](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 将布局写入本机 DataStore 的 `board_layout`。未修改、改回原样、取消或返回都不写入。首次修改模板时保留模板的边距、分栏和高度。改用模板会先要求确认替换已有的自定义布局。窗口或字号变化时，按原网格分页显示，临时可见范围不写入布局。
 
 ### 首页与交互
 
 - **顶栏**保留当前主机、连接状态和设置入口。空间允许时显示通道、分页位置、品牌、本机时间、电量和充电状态。点主机名或横滑切换电脑，编辑时暂停横滑切换。
 - **机器指标**突出 CPU、内存和网速当前值，收发方向和单位分开标明。小组件优先显示读数，空间足够时显示曲线。
-- **模板中的 AI 面板**由 [AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示所选电脑允许共享的内容。额度按服务商和匿名账号区分，空间充足时可并排看两个订阅。点「明细」查看各窗口的剩余比例、重置时间和用量明细。每屏按主机记住订阅和服务商选择，切换分项不改变全机总量。
+- **AI 面板**由 [QuotaPanel 和 Today](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示所选电脑允许共享的内容。每屏按主机记住订阅选择，空间充足时可并排看两个订阅。点订阅名切换，同服务商多账号仅在菜单中用匿名编号区分。首页优先显示剩余额度、重置时间和今日总量。点「明细」打开[横屏明细页](../android/app/src/main/java/com/yakun/nook/ui/AiDetails.kt)，核对来源、账号编号、额度窗口、精确总量和各服务商分项。切换订阅不改变全机总量。自定义组件仍可按服务商筛选。
 - **共同规则**使用系统字体和等宽数字，异常状态同时给出文字提示。点击区域至少 48 dp，首页无需纵向滚动。启动、重新获得窗口焦点和系统导航栏恢复后均进入沉浸模式，边缘上滑临时显示三键。暮色的背景单独加载，指标刷新时不重复解码。
 - **交互反馈**新设备从「添加电脑」开始。主机断开时保留最后读数，标明离线，空间足够时显示最后更新时间。Magpie 的额度或用量接口不可用时，分别提示对应区域。机器曲线不受影响。
 

@@ -40,8 +40,7 @@ data class Sample(
 
 data class AiChoice(
     val accountId: String? = null,
-    val secondId: String? = null,
-    val provider: String? = null
+    val secondId: String? = null
 )
 
 data class AiSummary(

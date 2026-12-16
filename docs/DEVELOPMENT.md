@@ -17,9 +17,11 @@ flowchart TD
 
 **当前进度 · 2026-12-16**　构建版本仍为 **v0.1.0**，两端使用[协议 v4](PROTOCOL.md)。已实现[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)、[多订阅用量](../.agents/notes/proposed/usage-sources.md#验收记录)、[横屏模板与组件编排](../.agents/notes/proposed/android-widgets.md#验收记录)和[桌面管理窗口](../.agents/notes/proposed/desktop-management.md#验收记录)。各提案内分别记录实测结果与待补验项，尚未全平台验收。
 
-**最近交付**　[主机轻量化与 WebSocket 推送](../.agents/notes/proposed/host-efficiency.md#验收记录)已完成 v4 两端开发。Mac mini 与 Android 8.1 平板完成前后各 30 分钟对照，验收部分通过。原安装未替换，后续联调请两端一起部署 v4。
+**最近交付**　[主机轻量化与 WebSocket 推送](../.agents/notes/proposed/host-efficiency.md#验收记录)已完成 v4 两端开发。Mac mini 与 Android 8.1 平板完成前后各 30 分钟对照，验收部分通过。测量结束后已将 v4 安装至 Mac 与平板，保留主机证书和原平板授权，开启 Magpie 两个订阅、总量与服务商分项。
 
-**下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补两块实屏、真实拔插、联动和跨平台，再逐项补齐前四项提案。五份记录均留在 proposed。
+**Android 看板更新**　[订阅面板与全屏用量明细](../.agents/notes/proposed/android-widgets.md#验收记录)已安装到平板与小米 14，两屏连接 Mac mini。已核对[双屏三通道](../.agents/notes/proposed/multi-display.md#双屏实机补验)、独立选择订阅、模板和主题、分项显示与逻辑切换。手机使用 Wi-Fi，未计为第二条 USB。两屏已覆盖安装[统一控件版本](../.agents/notes/proposed/android-widgets.md#2026-12-16--android-控件与主题)，模板、组件及弹窗选择使用同一套主题样式。
+
+**下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补双 USB 实际拔插、联动和跨平台，再逐项补齐前四项提案。五份记录均留在 proposed。
 
 下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
 
@@ -58,12 +60,12 @@ v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独�
 | 变更方向 | 从哪里开始 | 对应验收 |
 | --- | --- | --- |
 | 主机采样与显示事件 | [PlatformMonitor](../host/Nook.Core/Platforms/PlatformMonitor.cs) 负责差分与事件，各系统接口在同级目录 | A3、D2、E2 |
-| Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 按[本机设置](../host/Nook.Core/UsageSharing.cs)读取订阅窗口和今日用量。[AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4 |
+| Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 按[本机设置](../host/Nook.Core/UsageSharing.cs)读取订阅窗口和今日用量。[QuotaPanel 和 Today](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4 |
 | 配对、USB 与 Wi-Fi | [NookServer](../host/Nook.Core/Network/NookServer.cs)、[UsbBridge](../host/Nook.Core/UsbBridge.cs)、[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) | A2、C1、C3 |
 | 主机端生命周期 | [Agent](../host/Nook.Core/Agent.cs) 由 [桌面版](../host/Nook.Desktop/App.cs) 和 [命令行版](../host/Nook.Agent/Program.cs) 共用 | A1、A5、E1、E2 |
 | 桌面管理 | [AgentMenu](../host/Nook.Desktop/AgentMenu.cs) 管理托盘与窗口生命周期，[ManagementWindow](../host/Nook.Desktop/ManagementWindow.cs) 展示设备、数据源和设置，[DesktopSettings](../host/Nook.Desktop/DesktopSettings.cs) 管理启动显示偏好 | E1、E2 |
 | Android 显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |
-| 看板布局 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 负责网格、重排和布局校验，[BoardEditor](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 处理编辑与分页。选择模板或完成编辑时由 `DashboardViewModel.saveLayout` 写入本机 | B3–B5、C2 |
+| 看板布局 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 负责模板展开、网格占用和布局校验，[BoardScreen](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 统一显示、编辑与分页。选择模板或确认实际改动时由 `DashboardViewModel.saveLayout` 写入本机 | B3–B5、C2 |
 
 ## 提交改动
 

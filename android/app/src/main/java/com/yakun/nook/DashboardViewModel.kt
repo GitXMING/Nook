@@ -29,7 +29,6 @@ private val selectedTheme = stringPreferencesKey("theme")
 private val boardLayout = stringPreferencesKey("board_layout")
 private fun accountKey(id: String) = stringPreferencesKey("ai_account_$id")
 private fun secondKey(id: String) = stringPreferencesKey("ai_second_$id")
-private fun providerKey(id: String) = stringPreferencesKey("ai_provider_$id")
 
 class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     private val preferences = app.dashboardPreferences
@@ -66,7 +65,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                     ?: network.hosts.find { it.id == selected }
                     ?: network.hosts.firstOrNull()
                 val choices = previous?.aiChoices ?: network.hosts.associate { (id) ->
-                    id to AiChoice(saved[accountKey(id)], saved[secondKey(id)], saved[providerKey(id)])
+                    id to AiChoice(saved[accountKey(id)], saved[secondKey(id)])
                 }
                 val removed = choices.keys.filter { id -> network.hosts.none { it.id == id } }
                 removed.forEach { saveAiChoice(it, AiChoice()) }
@@ -112,7 +111,6 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 save(accountKey(id), choice.accountId)
                 save(secondKey(id), choice.secondId)
-                save(providerKey(id), choice.provider)
             }
         }
     }
