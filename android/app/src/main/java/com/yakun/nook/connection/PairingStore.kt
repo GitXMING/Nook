@@ -7,7 +7,6 @@ import android.util.Base64
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.yakun.nook.Host
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,7 +23,7 @@ private const val ALIAS = "nook.pairings"
 private const val NONCE_SIZE = 12
 private const val CIPHER = "AES/GCM/NoPadding"
 
-internal class PairRecord(val host: Host, val token: String)
+internal class PairRecord(val host: HostIdentity, val token: String)
 
 internal class PairingStore(context: Context) {
     private val store = context.pairings
@@ -37,7 +36,7 @@ internal class PairingStore(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, bytes, 0, NONCE_SIZE))
         val data = cipher.doFinal(bytes, NONCE_SIZE, bytes.size - NONCE_SIZE)
         return JSONArray(data.toString(Charsets.UTF_8)).objects {
-            val host = Host(it.getString("id"), it.getString("name"))
+            val host = HostIdentity(it.getString("id"), it.getString("name"))
             PairRecord(host, it.getString("token"))
         }
     }

@@ -192,11 +192,11 @@ internal val Transport.label: String get() = when (this) {
 private fun Connection(host: Host, compact: Boolean, statusOnly: Boolean) {
     val (color, text) = when {
         host.transport == null -> {
-            val last = host.history.lastOrNull()
+            val last = host.offlineLastAt
             MaterialTheme.colorScheme.error to when {
                 last == null || statusOnly -> "离线"
-                compact -> "离线 · ${clock(last.at)}"
-                else -> "离线 · 最后更新 ${clock(last.at)}"
+                compact -> "离线 · ${clock(last)}"
+                else -> "离线 · 最后更新 ${clock(last)}"
             }
         }
         host.asleep -> Color(0xFFFFCF97) to if (statusOnly) "已休眠" else "${host.transport.label} · 已休眠"

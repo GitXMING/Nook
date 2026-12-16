@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yakun.nook.AiChoice
 import com.yakun.nook.BoardLayout
 import com.yakun.nook.BoardTemplate
@@ -250,9 +251,11 @@ private fun TileGrid(
         )
 
         var preview by remember(board, width, height, viewport) { mutableStateOf<Preview?>(null) }
-        val visible = board.tiles.indices.filter { index ->
-            val tile = board.tiles[index]
-            viewport.contains(IntOffset(tile.x, tile.y))
+        val visible = remember(board, viewport) {
+            board.tiles.indices.filter { index ->
+                val tile = board.tiles[index]
+                viewport.contains(IntOffset(tile.x, tile.y))
+            }
         }
         fun displayed(index: Int) = preview?.takeIf { it.valid && it.index == index }?.tile ?: board.tiles[index]
         if (style.showGuides && board.base != BoardTemplate.Custom) {
@@ -272,11 +275,12 @@ private fun TileGrid(
                 }
             }
         }
+        val history = host.history.collectAsStateWithLifecycle()
         for (index in visible) {
             val tile = displayed(index)
             key(index, tile.kind) {
                 Box(place(tile).clipToBounds().then(insets(tile))) {
-                    TileContent(tile, host, state, now, Modifier.fillMaxSize(), onDetails, onSelectAi)
+                    TileContent(tile, host, state, history, now, Modifier.fillMaxSize(), onDetails, onSelectAi)
                 }
             }
         }

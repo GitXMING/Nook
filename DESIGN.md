@@ -53,7 +53,7 @@ colors:
 - [NookApp](android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 在系统挖孔安全区内排版，背景仍铺满屏幕。常规顶栏高 58 dp，低于 480 dp 的窗口顶栏高 48 dp。空间紧张时依次收起分页点、品牌、电量和时钟，保留主机选择、连接状态和设置入口。
 - [三套模板](docs/PRODUCT.md#模板与自定义布局)常规左右边距为 27 dp，窄屏收至 12 dp。综合看板的 AI 栏优先占可用宽度的 38%，窄屏最多一半。关闭共享时机器指标铺满整宽。系统监控和 AI 用量各自独占正文区。
 - [QuotaPanel 和 Today](android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 按系统字号折算可用空间。宽度达到 400 dp 时可并排显示两个订阅，窄栏保留一个。订阅区宽度达到 305 dp、扣除操作栏后高度达到 220 dp 时使用大标题。今日用量区达到 305 × 140 dp 时使用大号数字，235 × 108 dp 起保留三项细分。宽度足够而高度不足时改为单行总量，宽度至少 350 dp 时同排保留调用次数。主标题显示订阅名，点按切换，同一服务商多个账号在菜单内显示匿名编号。点右上「明细」可查看所有获准内容。每台电脑的选择保存在显示设备本机。
-- 暗夜用满顶栏下方高度。`showGuides` 开启指标图标、分隔线和每图 5 条水平参考线。暮色关闭这些元素，内置模板在高度充足时为山景留出下方 30%，低矮横屏优先保留读数和曲线。`Backdrop` 用 `ContentScale.Crop` 铺满[静态山景](android/app/src/main/res/drawable-nodpi/nook_twilight.png)。
+- 暗夜用满顶栏下方高度。`showGuides` 开启指标图标、分隔线和每图 5 条水平参考线。暮色关闭这些元素，内置模板在高度充足时为山景留出下方 30%，低矮横屏优先保留读数和曲线。`NookTheme` 在首次展示暮色或设置预览时后台解码[静态山景](android/app/src/main/res/drawable-nodpi/nook_twilight.png)，看板和预览复用同一张图，`Backdrop` 按各自尺寸用 `ContentScale.Crop` 铺满。
 
 ### 用量明细
 

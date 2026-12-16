@@ -15,10 +15,16 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -28,6 +34,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yakun.nook.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Immutable
 internal data class NookStyle(
@@ -94,10 +102,25 @@ internal val themes = listOf(
 
 internal val LocalStyle = staticCompositionLocalOf<NookStyle> { error("NookTheme is missing") }
 
+private val LocalWallpapers = staticCompositionLocalOf<Map<Int, ImageBitmap>> { error("NookTheme is missing") }
+
 @Composable
-internal fun NookTheme(id: String, content: @Composable () -> Unit) {
+internal fun NookTheme(id: String, previews: Boolean, content: @Composable () -> Unit) {
     val style = themes.single { it.id == id }
-    CompositionLocalProvider(LocalStyle provides style) {
+    val resources = LocalContext.current.resources
+    val wallpapers = remember(resources) { mutableStateMapOf<Int, ImageBitmap>() }
+    // The preview and dashboard share the decoded image, even after closing settings.
+    val images = if (previews) themes.mapNotNull { it.wallpaper } else listOfNotNull(style.wallpaper)
+    LaunchedEffect(images, wallpapers) {
+        for (image in images) {
+            if (image !in wallpapers) {
+                wallpapers[image] = withContext(Dispatchers.Default) {
+                    ImageBitmap.imageResource(resources, image).apply { prepareToDraw() }
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalStyle provides style, LocalWallpapers provides wallpapers) {
         MaterialTheme(colorScheme = style.colors) {
             CompositionLocalProvider(LocalIndication provides ripple(color = style.line)) {
                 Backdrop(style, Modifier.fillMaxSize(), content)
@@ -109,7 +132,9 @@ internal fun NookTheme(id: String, content: @Composable () -> Unit) {
 @Composable
 internal fun Backdrop(style: NookStyle, modifier: Modifier, content: @Composable () -> Unit) {
     Box(modifier.background(style.background)) {
-        style.wallpaper?.let { Image(painterResource(it), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+        style.wallpaper?.let { LocalWallpapers.current[it] }?.let { bitmap ->
+            Image(bitmap, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
         content()
     }
 }

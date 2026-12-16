@@ -1,5 +1,7 @@
 package com.yakun.nook
 
+import kotlinx.coroutines.flow.StateFlow
+
 data class DashboardState(
     val hosts: List<Host> = emptyList(),
     val selectedId: String? = null,
@@ -23,11 +25,14 @@ data class Pairing(val id: String, val name: String, val code: String)
 data class Host(
     val id: String,
     val name: String,
+    val history: StateFlow<List<Sample>>,
     val transport: Transport? = null,
-    val history: List<Sample> = emptyList(),
     val ai: AiSummary? = null,
-    val asleep: Boolean = false
-)
+    val asleep: Boolean = false,
+    val offlineLastAt: Long? = null,
+) {
+    val waitingForSample get() = transport == null && offlineLastAt == null
+}
 
 data class Sample(
     val at: Long,

@@ -80,7 +80,7 @@ fun NookApp(
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it) }
     }
-    NookTheme(state.theme) {
+    NookTheme(state.theme, previews = visible == Page.Settings) {
         val background = if (visible == Page.Details) {
             Modifier.background(LocalStyle.current.background.copy(alpha = 0.88f))
         } else Modifier

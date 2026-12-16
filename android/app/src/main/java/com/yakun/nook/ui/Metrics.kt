@@ -1,5 +1,8 @@
 package com.yakun.nook.ui
 
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,19 +17,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +46,7 @@ import com.yakun.nook.Direction
 import com.yakun.nook.R
 import com.yakun.nook.Sample
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal enum class Metric(val title: String, val icon: Int) {
@@ -48,7 +58,7 @@ internal enum class Metric(val title: String, val icon: Int) {
 @Composable
 internal fun MetricRow(
     metric: Metric,
-    history: List<Sample>,
+    history: State<List<Sample>>,
     modifier: Modifier,
     direction: Direction = Direction.Both,
 ) {
@@ -71,21 +81,23 @@ internal fun MetricRow(
             style.showGuides -> 196.dp
             else -> 168.dp
         } * scale
-        val last = history.lastOrNull()
         if (stacked) {
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                MetricReading(metric, last, direction, title, compact, short)
+                MetricReading(metric, history, direction, title, compact, short)
                 Spacer(Modifier.height(8.dp))
                 Chart(metric, history, direction)
             }
         } else if (width < 225.dp) {
             Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                MetricReading(metric, last, direction, title, compact, short)
+                MetricReading(metric, history, direction, title, compact, short)
             }
         } else {
             Row(Modifier.fillMaxWidth().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.width(readingWidth)) {
-                    MetricReading(metric, last, direction, title.takeUnless { short }, compact, short)
+                Column(
+                    Modifier.width(readingWidth).fillMaxHeight().graphicsLayer(),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    MetricReading(metric, history, direction, title.takeUnless { short }, compact, short)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(if (compact) 0.85f else 0.72f)) {
                     if (short) {
@@ -104,7 +116,7 @@ internal fun MetricRow(
 @Composable
 private fun MetricReading(
     metric: Metric,
-    last: Sample?,
+    history: State<List<Sample>>,
     direction: Direction,
     title: String?,
     compact: Boolean,
@@ -121,36 +133,53 @@ private fun MetricReading(
         }
         Spacer(Modifier.height(if (compact) 3.dp else if (style.showGuides) 12.dp else 6.dp))
     }
-    when {
-        last == null -> Label("—", 32)
-        metric == Metric.MEMORY -> Memory(last, compact)
-        metric == Metric.CPU && last.cpu != null ->
-            Label("${last.cpu.roundToInt()}%", if (compact) 36 else 51, weight = FontWeight.Bold)
-        metric == Metric.NETWORK -> {
+    val empty by remember(history) { derivedStateOf { history.value.isEmpty() } }
+    if (empty) {
+        Label("—", 32)
+        return
+    }
+    when (metric) {
+        Metric.MEMORY -> Memory(history, compact)
+        Metric.CPU -> {
+            val cpu = remember(history) {
+                derivedStateOf { history.value.last().cpu?.let { Reading("${it.roundToInt()}%") } }
+            }
+            val ready by remember(cpu) { derivedStateOf { cpu.value != null } }
+            if (ready) LiveNumber(cpu, if (compact) 36 else 51, style.colors.onSurface)
+            else Label("采集中", 20, color = style.colors.onSurfaceVariant)
+        }
+        Metric.NETWORK -> {
             val size = when {
                 short -> 17
                 compact -> 20
                 style.showGuides -> 30
                 else -> 26
             }
-            val down = last.down.takeUnless { direction == Direction.Up }
-            val up = last.up.takeUnless { direction == Direction.Down }
-            if (down == null && up == null) {
-                Label("采集中", 20, color = style.colors.onSurfaceVariant)
-            } else {
-                if (down != null) Speed(down, style.download, size, upload = false)
-                if (up != null) Speed(up, style.upload, size, upload = true)
+            val down = remember(history, direction) {
+                derivedStateOf { if (direction == Direction.Up) null else history.value.last().down?.let(::speedReading) }
             }
+            val up = remember(history, direction) {
+                derivedStateOf { if (direction == Direction.Down) null else history.value.last().up?.let(::speedReading) }
+            }
+            val hasDown by remember(down) { derivedStateOf { down.value != null } }
+            val hasUp by remember(up) { derivedStateOf { up.value != null } }
+            if (hasDown) Speed(down, style.download, size, upload = false)
+            if (hasUp) Speed(up, style.upload, size, upload = true)
+            if (!hasDown && !hasUp) Label("采集中", 20, color = style.colors.onSurfaceVariant)
         }
-        else -> Label("采集中", 20, color = style.colors.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun Memory(sample: Sample, small: Boolean) {
-    val bytesPerGiB = 1_073_741_824.0
-    val total = (sample.memoryTotal / bytesPerGiB).roundToInt()
-    val used = decimal(sample.memoryUsed / bytesPerGiB)
+private fun Memory(history: State<List<Sample>>, small: Boolean) {
+    val reading by remember(history) {
+        derivedStateOf {
+            val sample = history.value.last()
+            val bytesPerGiB = 1_073_741_824.0
+            decimal(sample.memoryUsed / bytesPerGiB) to (sample.memoryTotal / bytesPerGiB).roundToInt()
+        }
+    }
+    val (used, total) = reading
     val compact = total >= 100 || (!LocalStyle.current.showGuides && used.length > 3)
     val number = when {
         small && total >= 100 -> 19
@@ -175,16 +204,21 @@ private fun Memory(sample: Sample, small: Boolean) {
     )
 }
 
-@Composable
-private fun Speed(bytesPerSecond: Long, color: Color, numberSize: Int, upload: Boolean) {
+private data class Reading(val number: String, val unit: String? = null)
+
+private fun speedReading(bytesPerSecond: Long): Reading {
     val (value, unit) = when {
         bytesPerSecond >= 1_000_000_000 -> bytesPerSecond / 1e9 to "GB/s"
         bytesPerSecond >= 1_000_000 -> bytesPerSecond / 1e6 to "MB/s"
         bytesPerSecond >= 1_000 -> bytesPerSecond / 1e3 to "KB/s"
         else -> bytesPerSecond.toDouble() to "B/s"
     }
+    return Reading(if (bytesPerSecond < 1000) bytesPerSecond.toString() else decimal(value), unit)
+}
+
+@Composable
+private fun Speed(reading: State<Reading?>, color: Color, numberSize: Int, upload: Boolean) {
     val style = LocalStyle.current
-    val formatted = if (bytesPerSecond < 1000) bytesPerSecond.toString() else decimal(value)
     val compact = numberSize <= 20
     Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Symbol(
@@ -192,44 +226,95 @@ private fun Speed(bytesPerSecond: Long, color: Color, numberSize: Int, upload: B
             color = color, description = if (upload) "上传" else "下载",
         )
         val foreground = if (style.showGuides) style.colors.onSurface else color
-        Label(
-            formatted,
-            if (formatted.length > 4 && !compact) numberSize - 4 else numberSize,
-            weight = FontWeight.Bold,
-            color = foreground,
-        )
-        Label(unit, if (compact) 14 else if (style.showGuides) 21 else 18, weight = FontWeight.Medium, color = foreground)
+        val unitSize = if (compact) 14 else if (style.showGuides) 21 else 18
+        LiveNumber(reading, numberSize, foreground, unitSize)
+    }
+}
+
+@Composable
+private fun numberPaint(size: Int, color: Color, weight: FontWeight): Paint {
+    val density = LocalDensity.current
+    val face by LocalFontFamilyResolver.current.resolve(fontWeight = weight)
+    return remember(size, color, density, face) {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            this.color = color.toArgb()
+            typeface = face as Typeface
+            textSize = with(density) { size.sp.toPx() }
+            fontFeatureSettings = numberStyle.fontFeatureSettings
+        }
+    }
+}
+
+// Keep the row height fixed. A new value or unit only invalidates the drawing and semantics.
+@Composable
+private fun LiveNumber(reading: State<Reading?>, size: Int, color: Color, unitSize: Int? = null) {
+    val normal = numberPaint(size, color, FontWeight.Bold)
+    val small = if (unitSize != null && size > 20) numberPaint(size - 4, color, FontWeight.Bold) else normal
+    val unit = unitSize?.let { numberPaint(it, color, FontWeight.Medium) }
+    val metrics = remember(normal) { normal.fontMetricsInt }
+    val height = with(LocalDensity.current) { (metrics.descent - metrics.ascent).toDp() }
+    Canvas(Modifier.fillMaxWidth().height(height).clipToBounds().semantics {
+        reading.value?.let { text = AnnotatedString(if (it.unit == null) it.number else "${it.number} ${it.unit}") }
+    }) {
+        val value = reading.value ?: return@Canvas
+        val paint = if (value.number.length > 4) small else normal
+        val canvas = drawContext.canvas.nativeCanvas
+        fun baseline(font: Paint) = center.y - (font.descent() + font.ascent()) / 2
+        canvas.drawText(value.number, 0f, baseline(paint), paint)
+        if (unit != null && value.unit != null) {
+            val gap = if (size <= 20) 3.dp else 5.dp
+            val start = ceil(paint.measureText(value.number)) + gap.roundToPx()
+            canvas.drawText(value.unit, start, baseline(unit), unit)
+        }
     }
 }
 
 private fun decimal(value: Double) = String.format(Locale.US, "%.1f", value)
 
-private class Trace(val color: Color) {
-    val fill = Brush.verticalGradient(listOf(color.copy(alpha = 0.38f), color.copy(alpha = 0.04f)))
-    val path = Path()
+// A white texel lets drawBitmapMesh interpolate the vertex colors on API 27.
+private val whitePixel = Bitmap.createBitmap(intArrayOf(Color.White.toArgb()), 1, 1, Bitmap.Config.ARGB_8888)
+
+private class Trace(val color: Color, width: Float) {
+    val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = this@Trace.color.toArgb()
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+    }
+    val bottom = color.copy(alpha = 0.04f).toArgb()
+    var segments = FloatArray(0)
+    var vertices = FloatArray(0)
+    var colors = IntArray(0)
+
+    fun reserve(points: Int) {
+        if (points * 4 <= vertices.size) return
+        val capacity = maxOf(points * 4, vertices.size * 2)
+        segments = FloatArray(capacity)
+        vertices = FloatArray(capacity)
+        colors = IntArray(capacity / 2)
+    }
 }
 
 @Composable
-private fun Chart(metric: Metric, history: List<Sample>, direction: Direction) {
+private fun Chart(metric: Metric, samples: State<List<Sample>>, direction: Direction) {
     val style = LocalStyle.current
     val width = with(LocalDensity.current) { 1.9.dp.toPx() }
-    val pen = remember(width) { Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round) }
     val primary = when {
         metric != Metric.NETWORK -> style.line
         direction == Direction.Up -> style.upload
         else -> style.download
     }
-    val line = remember(primary) { Trace(primary) }
+    val line = remember(primary, width) { Trace(primary, width) }
     val upload = if (metric == Metric.NETWORK && direction == Direction.Both) {
-        remember(style.upload) { Trace(style.upload) }
+        remember(style.upload, width) { Trace(style.upload, width) }
     } else null
-    Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
+    Canvas(Modifier.fillMaxWidth().fillMaxHeight().graphicsLayer()) {
         if (style.showGuides) {
             for (i in 0..4) {
                 val y = size.height * i / 4
                 drawLine(style.colors.outline, Offset(0f, y), Offset(size.width, y), 1f)
             }
         }
+        val history = samples.value
         if (history.isEmpty()) return@Canvas
         if (metric == Metric.NETWORK) {
             // 只按可见方向定标，双向曲线共享刻度。
@@ -240,32 +325,29 @@ private fun Chart(metric: Metric, history: List<Sample>, direction: Direction) {
                     Direction.Both -> maxOf(max, sample.up ?: max, sample.down ?: max)
                 }
             } * 1.12
-            series(history, line, pen) { (if (direction == Direction.Up) it.up else it.down)?.div(peak) }
-            if (upload != null) series(history, upload, pen) { it.up?.div(peak) }
+            series(history, line) { (if (direction == Direction.Up) it.up else it.down)?.div(peak) }
+            if (upload != null) series(history, upload) { it.up?.div(peak) }
         } else if (metric == Metric.CPU) {
-            series(history, line, pen) { it.cpu?.div(100.0) }
+            series(history, line) { it.cpu?.div(100.0) }
         } else {
-            series(history, line, pen) { it.memoryUsed.toDouble() / it.memoryTotal }
+            series(history, line) { it.memoryUsed.toDouble() / it.memoryTotal }
         }
     }
 }
 
-private fun DrawScope.series(history: List<Sample>, line: Trace, pen: Stroke, fraction: (Sample) -> Double?) {
+private fun DrawScope.series(history: List<Sample>, line: Trace, fraction: (Sample) -> Double?) {
     val radius = 3.5.dp.toPx()
-    val trace = line.path
-    var start = 0f
-    var tail: Offset? = null
+    val canvas = drawContext.canvas.nativeCanvas
+    line.reserve(history.size)
+    var count = 0
     var previousTime = 0L
 
     fun finishSegment() {
-        val end = tail ?: return
-        drawPath(trace, line.color, style = pen)
-        trace.lineTo(end.x, size.height)
-        trace.lineTo(start, size.height)
-        trace.close()
-        drawPath(trace, line.fill)
-        trace.reset()
-        tail = null
+        if (count > 1) {
+            canvas.drawLines(line.segments, 0, (count - 1) * 4, line.pen)
+            canvas.drawBitmapMesh(whitePixel, 1, count - 1, line.vertices, 0, line.colors, 0, null)
+        }
+        count = 0
     }
 
     // 画真实时间间隔，跨过断线和差分重新采样的空档时另起一段。
@@ -276,16 +358,24 @@ private fun DrawScope.series(history: List<Sample>, line: Trace, pen: Stroke, fr
         if (value == null) continue
         val x = (size.width - radius) * (1f - (latest - sample.at) / 60_000f)
         val y = (size.height - radius) - (size.height - 2 * radius) * value.toFloat()
-        if (tail == null) {
-            start = x
-            trace.moveTo(x, y)
-        } else {
-            trace.lineTo(x, y)
+        // One mesh row per reading, from the line to the bottom. Alpha follows screen Y.
+        val i = count * 4
+        if (count > 0) {
+            line.segments[i - 4] = line.vertices[i - 4]
+            line.segments[i - 3] = line.vertices[i - 3]
+            line.segments[i - 2] = x
+            line.segments[i - 1] = y
         }
-        tail = Offset(x, y)
+        line.vertices[i] = x
+        line.vertices[i + 1] = y
+        line.vertices[i + 2] = x
+        line.vertices[i + 3] = size.height
+        line.colors[count * 2] = line.color.copy(alpha = 0.38f - 0.34f * y / size.height).toArgb()
+        line.colors[count * 2 + 1] = line.bottom
+        count++
         previousTime = sample.at
     }
-    val latestPoint = tail
+    val last = (count - 1) * 4
     finishSegment()
-    latestPoint?.let { drawCircle(line.color, radius, it) }
+    if (last >= 0) drawCircle(line.color, radius, Offset(line.vertices[last], line.vertices[last + 1]))
 }

@@ -2,7 +2,6 @@ package com.yakun.nook.connection
 
 import com.yakun.nook.Account
 import com.yakun.nook.AiSummary
-import com.yakun.nook.Host
 import com.yakun.nook.ProviderUsage
 import com.yakun.nook.QuotaWindow
 import com.yakun.nook.Sample
@@ -21,9 +20,11 @@ internal fun request(type: String, token: String, model: String): String = JSONO
     .put("model", model)
     .toString()
 
-internal fun JSONObject.readHello(fingerprint: String): Host {
+internal data class HostIdentity(val id: String, val name: String)
+
+internal fun JSONObject.readHello(fingerprint: String): HostIdentity {
     if (getString("hostId") != fingerprint) throw JSONException("Host identity mismatch")
-    return Host(fingerprint, label("name"))
+    return HostIdentity(fingerprint, label("name"))
 }
 
 internal data class Snapshot(val seq: Long, val name: String, val sample: Sample, val ai: AiSummary?)

@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun NoUsage(host: Host) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Label(if (host.history.isEmpty()) "等待电脑数据" else "这台电脑未共享 AI 用量", 20)
+        Label(if (host.waitingForSample) "等待电脑数据" else "这台电脑未共享 AI 用量", 20)
     }
 }
 

@@ -8,6 +8,7 @@ import com.yakun.nook.Candidate
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
 import com.yakun.nook.Pairing
+import com.yakun.nook.Sample
 import com.yakun.nook.Transport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.isActive
@@ -40,7 +42,7 @@ import java.security.SecureRandom
 data class ScreenEvent(val id: String, val awake: Boolean, val receivedAtNanos: Long)
 
 class HostConnections(context: Context, scope: CoroutineScope) {
-    private class Link(val host: Host, val transport: Transport, val socket: WebSocket) {
+    private class Link(val host: HostIdentity, val transport: Transport, val socket: WebSocket) {
         var latest: Snapshot? = null
         var receivedAtNanos = SystemClock.elapsedRealtimeNanos()
         val stale get() = SystemClock.elapsedRealtimeNanos() - receivedAtNanos > 5_000_000_000L
@@ -49,13 +51,15 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         fun canTakeOver(paired: PairedHost): Boolean {
             val snapshot = latest ?: return false
             if (stale) return false
-            val last = paired.state.history.lastOrNull() ?: return true
+            val last = paired.history.value.lastOrNull() ?: return true
             return snapshot.sample.at > last.at || (snapshot.sample.at == last.at && snapshot.seq >= paired.sequence)
         }
     }
 
     private class PairedHost(val record: PairRecord) {
-        var state = record.host
+        // Both channels feed the same history. A new sample need not invalidate the entire board.
+        val history = MutableStateFlow<List<Sample>>(emptyList())
+        var state = Host(record.host.id, record.host.name, history.asStateFlow())
         var sequence = 0L
         @Volatile
         var sourceSinceNanos = SystemClock.elapsedRealtimeNanos()
@@ -315,7 +319,9 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         host.source = link
         if (link == null) {
             // A display event could be missed while both links are down.
-            host.state = host.state.copy(transport = null, asleep = false)
+            host.state = host.state.copy(
+                transport = null, asleep = false, offlineLastAt = host.history.value.lastOrNull()?.at,
+            )
             return
         }
 
@@ -323,15 +329,17 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         val snapshot = checkNotNull(link.latest)
         host.sequence = snapshot.seq
         val sample = snapshot.sample
-        val history = host.state.history
-        val recent = if (history.lastOrNull()?.at == sample.at) history else buildList(history.size + 1) {
-            history.filterTo(this) { it.at > sample.at - 60_000 }
-            add(sample)
+        val previous = host.history.value
+        if (previous.lastOrNull()?.at != sample.at) {
+            host.history.value = buildList(previous.size + 1) {
+                previous.filterTo(this) { it.at > sample.at - 60_000 }
+                add(sample)
+            }
         }
         host.state = host.state.copy(
             name = snapshot.name,
             transport = link.transport,
-            history = recent,
+            offlineLastAt = null,
             ai = snapshot.ai
         )
     }

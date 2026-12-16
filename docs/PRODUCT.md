@@ -45,6 +45,8 @@ flowchart LR
 
 Android 界面使用 Compose。首页按主机分页，模板和自定义组件共用各台电脑的快照。机器指标和 AI 用量独立采集，增删组件不会新建连接或触发查询。
 
+[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 为每台已配对电脑维护一份最近 60 秒的历史。USB 和 Wi-Fi 按原有接管规则写入，同一采样时间只保留一次。看板按生命周期订阅当前电脑的读数，普通采样只更新数字和曲线。连接状态、离线时最后一次读数的时间、共享摘要和设置变化仍通过 `DashboardState` 通知界面。
+
 | 部分 | 技术选型 | 取舍 |
 | --- | --- | --- |
 | 平板 | Kotlin、Jetpack Compose、Material 3、`NookTheme`，`minSdk 27` | 单台直接渲染，多台用 [HorizontalPager](https://developer.android.com/develop/ui/compose/layouts/pager) 按主机翻页，用 [Canvas](https://developer.android.com/develop/ui/compose/graphics/draw/overview) 画短时曲线。通过系统窗口控制实现沉浸式全屏。 |

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,7 @@ import com.yakun.nook.DashboardState
 import com.yakun.nook.Direction
 import com.yakun.nook.Host
 import com.yakun.nook.R
+import com.yakun.nook.Sample
 import com.yakun.nook.Tile
 import com.yakun.nook.TileKind
 import java.util.Locale
@@ -47,15 +49,16 @@ internal fun TileContent(
     tile: Tile,
     host: Host,
     state: DashboardState,
+    history: State<List<Sample>>,
     now: Long,
     modifier: Modifier,
     onDetails: () -> Unit,
     onSelectAi: (AiChoice) -> Unit,
 ) {
     when (tile.kind) {
-        TileKind.Cpu -> MetricRow(Metric.CPU, host.history, modifier)
-        TileKind.Memory -> MetricRow(Metric.MEMORY, host.history, modifier)
-        TileKind.Network -> MetricRow(Metric.NETWORK, host.history, modifier, tile.direction)
+        TileKind.Cpu -> MetricRow(Metric.CPU, history, modifier)
+        TileKind.Memory -> MetricRow(Metric.MEMORY, history, modifier)
+        TileKind.Network -> MetricRow(Metric.NETWORK, history, modifier, tile.direction)
         else -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val height = maxHeight / scale
@@ -96,7 +99,7 @@ internal fun TileContent(
                     }
                     ai == null -> {
                         Label(tile.kind.title, 15, weight = FontWeight.Bold)
-                        Label(if (host.history.isEmpty()) "等待数据" else "未开启共享", 17)
+                        Label(if (host.waitingForSample) "等待数据" else "未开启共享", 17)
                     }
                     tile.kind == TileKind.Quota ->
                         QuotaTile(tile, ai, state.aiChoices[host.id]?.accountId, now, height)

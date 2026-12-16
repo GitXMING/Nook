@@ -2,17 +2,14 @@ package com.yakun.nook.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -114,39 +111,38 @@ private fun UsageTable(ai: AiSummary, compact: Boolean) {
         ai.providers?.forEach { add(it.provider to it.usage) }
     }
     if (rows.isNotEmpty()) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = maxWidth
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val line = (if (compact) 33.dp else 46.dp) * scale
-                @Composable
-                fun Field(title: String, value: ((Usage) -> Long)? = null) {
-                    val align = if (value == null) Alignment.CenterStart else Alignment.CenterEnd
-                    Column(Modifier.width(IntrinsicSize.Max).padding(horizontal = 4.dp)) {
-                        Box(Modifier.fillMaxWidth().heightIn(min = line), contentAlignment = align) {
-                            Label(title, 14, color = colors.onSurfaceVariant)
-                        }
-                        rows.forEachIndexed { index, (label, usage) ->
-                            val total = ai.total != null && index == 0
-                            val text = if (value == null) label else String.format(Locale.US, "%,d", value(usage))
-                            Box(Modifier.fillMaxWidth().heightIn(min = line), contentAlignment = align) {
-                                Label(
-                                    text, if (compact) 15 else 18,
-                                    weight = if (total) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (total) colors.primary else colors.onSurface)
-                            }
-                        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val line = (if (compact) 33.dp else 46.dp) * scale
+            val cell = Modifier.heightIn(min = line).wrapContentHeight()
+            // The scrolling row measures columns without a width limit. Each column is as wide
+            // as its widest label, so numeric alignment needs no extra intrinsic text pass.
+            @Composable
+            fun Field(title: String, value: ((Usage) -> Long)? = null) {
+                Column(
+                    Modifier.padding(horizontal = 4.dp),
+                    horizontalAlignment = if (value == null) Alignment.Start else Alignment.End,
+                ) {
+                    Label(title, 14, cell, color = colors.onSurfaceVariant)
+                    rows.forEachIndexed { index, (label, usage) ->
+                        val total = ai.total != null && index == 0
+                        val text = if (value == null) label else String.format(Locale.US, "%,d", value(usage))
+                        Label(
+                            text, if (compact) 15 else 18, cell,
+                            weight = if (total) FontWeight.Bold else FontWeight.Normal,
+                            color = if (total) colors.primary else colors.onSurface,
+                        )
                     }
                 }
-                Field("服务商")
-                Field("Token") { it.totalTokens }
-                Field("输入") { it.input }
-                Field("输出") { it.output }
-                Field("缓存") { it.cached }
-                Field("调用次数") { it.calls }
             }
+            Field("服务商")
+            Field("Token") { it.totalTokens }
+            Field("输入") { it.input }
+            Field("输出") { it.output }
+            Field("缓存") { it.cached }
+            Field("调用次数") { it.calls }
         }
     }
     if (ai.shareTotal && ai.total == null) Label("今日总用量暂不可用", 16)
