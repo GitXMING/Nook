@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Nook" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0A0C</item>
+        <item name="android:colorAccent">#69F3A8</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <color name="launcher_background">#0B0E11</color>
+</resources>

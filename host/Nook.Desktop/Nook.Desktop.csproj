@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Nook</AssemblyName>
+    <RootNamespace>Nook.Desktop</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <ApplicationIcon>Assets/Nook.ico</ApplicationIcon>
+    <AvaloniaIncludeApplicationIconAsWindowIcon>false</AvaloniaIncludeApplicationIconAsWindowIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nook.Core/Nook.Core.csproj" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <EmbeddedResource Include="Assets/Nook.png" />
+  </ItemGroup>
+</Project>

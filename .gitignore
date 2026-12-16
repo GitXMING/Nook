@@ -1,0 +1,65 @@
+# macOS
+.DS_Store
+._*
+
+# Gradle、Kotlin 和 Android 构建产物
+.gradle/
+.kotlin/
+build/
+local.properties
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.apks
+*.hprof
+
+# Android Studio 本机状态，保留共享代码风格和运行配置
+*.iml
+**/.idea/caches/
+**/.idea/libraries/
+**/.idea/shelf/
+**/.idea/modules.xml
+**/.idea/workspace.xml
+**/.idea/navEditor.xml
+**/.idea/assetWizardSettings.xml
+**/.idea/deploymentTarget*.xml
+**/.idea/deviceManager.xml
+
+# Xcode 和 Swift Package Manager
+DerivedData/
+.build/
+.buildlog/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.xcresult/
+*.dSYM/
+*.dSYM.zip
+*.app/
+*.dmg
+*.pkg
+
+# 本地配置和签名材料
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local.xcconfig
+Secrets.xcconfig
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+
+# Nook .NET 主机端的构建产物与本机身份
+host/**/bin/
+host/**/obj/
+host/**/*.user
+host/**/*.pfx
+host/**/tablet.sha256

@@ -1,0 +1,204 @@
+package com.yakun.nook.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextGeometricTransform
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yakun.nook.DashboardState
+import com.yakun.nook.Host
+import com.yakun.nook.R
+import com.yakun.nook.Transport
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
+private fun clock(millis: Long) = timeFormat.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+
+@Composable
+internal fun Header(
+    state: DashboardState,
+    page: Page,
+    now: Long,
+    onSelect: (String) -> Unit,
+    onSettings: () -> Unit,
+    onAdd: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(58.dp).padding(start = 28.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Brand()
+        Rule(24)
+        if (page == Page.Dashboard) {
+            val active = state.hosts.first { it.id == state.selectedId }
+            HostMenu(state.hosts, active, onSelect, onAdd)
+            if (state.hosts.size > 1) {
+                Spacer(Modifier.width(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.hosts.forEach {
+                        val alpha = if (it.id == active.id) 1f else 0.24f
+                        Spacer(Modifier.size(8.dp).background(Color.White.copy(alpha), CircleShape))
+                    }
+                }
+            }
+            Rule(22)
+            Connection(active)
+        } else {
+            Label(if (page == Page.Settings) "设置" else "添加电脑", 19, weight = FontWeight.Medium)
+        }
+        Spacer(Modifier.weight(1f))
+        Label(remember(now) { clock(now) }, 21, weight = FontWeight.Bold)
+        Rule(17)
+        Battery(state.batteryPercent, state.plugged, state.charging)
+        Rule(10)
+        if (page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)) {
+            IconButton(onClick = onSettings) {
+                Symbol(R.drawable.ic_settings, 25.dp, description = "设置")
+            }
+        } else {
+            IconButton(onClick = onClose) {
+                Symbol(R.drawable.ic_close, 22.dp, description = "关闭")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Brand() {
+    val style = LocalStyle.current
+    Row {
+        Text(
+            "Nook",
+            style = numberStyle.copy(textGeometricTransform = TextGeometricTransform(scaleX = 1.14f)),
+            color = style.colors.onSurface,
+            fontWeight = FontWeight.Black,
+            fontSize = 28.sp,
+            letterSpacing = (-0.6).sp,
+        )
+        if (style.wallpaper != null) Symbol(R.drawable.ic_moon, 16.dp, Modifier.offset(y = (-2).dp), style.quota)
+    }
+}
+
+@Composable
+private fun Rule(padding: Int) {
+    VerticalDivider(
+        modifier = Modifier.padding(horizontal = padding.dp).height(20.dp),
+        color = MaterialTheme.colorScheme.outline,
+    )
+}
+
+@Composable
+private fun HostMenu(hosts: List<Host>, active: Host, onSelect: (String) -> Unit, onAdd: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.height(48.dp).clickable { open = true },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Symbol(R.drawable.ic_monitor, 21.dp)
+            Label(active.name, 18, Modifier.widthIn(max = 164.dp), FontWeight.Medium)
+            Symbol(R.drawable.ic_expand, 16.dp)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            hosts.forEach { host ->
+                DropdownMenuItem(
+                    text = { Label(host.name, 17) },
+                    leadingIcon = { Symbol(R.drawable.ic_monitor) },
+                    trailingIcon = { if (host.id == active.id) Symbol(R.drawable.ic_check) },
+                    onClick = {
+                        open = false
+                        onSelect(host.id)
+                    },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Label("添加电脑", 17) },
+                leadingIcon = { Symbol(R.drawable.ic_add) },
+                onClick = {
+                    open = false
+                    onAdd()
+                },
+            )
+        }
+    }
+}
+
+internal val Transport.label: String get() = when (this) {
+    Transport.USB -> "USB"
+    Transport.WIFI -> "Wi-Fi"
+}
+
+@Composable
+private fun Connection(host: Host) {
+    val (color, text) = when {
+        host.transport == null -> {
+            val last = host.history.lastOrNull()
+            MaterialTheme.colorScheme.error to if (last == null) "离线" else "离线 · 最后更新 ${clock(last.at)}"
+        }
+        host.asleep -> Color(0xFFFFCF97) to "${host.transport.label} · 已休眠"
+        else -> Color(0xFF64F8A2) to "${host.transport.label} 已连接"
+    }
+    Spacer(Modifier.size(9.dp).background(color, CircleShape))
+    Spacer(Modifier.width(10.dp))
+    Label(text, 17)
+}
+
+@Composable
+private fun Battery(percent: Int?, plugged: Boolean, charging: Boolean) {
+    val foreground = MaterialTheme.colorScheme.onSurface
+    val fill = if (charging) LocalStyle.current.line else foreground
+    Canvas(Modifier.size(27.dp, 13.dp)) {
+        val body = Size(size.width - 3.dp.toPx(), size.height)
+        val inset = 3.dp.toPx()
+        drawRoundRect(foreground, size = body, cornerRadius = CornerRadius(inset), style = Stroke(1.5.dp.toPx()))
+        drawRoundRect(foreground, Offset(size.width - 1.dp.toPx(), size.height / 3),
+            Size(1.5.dp.toPx(), size.height / 3), CornerRadius(1.dp.toPx()))
+        if (percent != null) {
+            drawRoundRect(fill, Offset(inset, inset),
+                Size((body.width - 2 * inset) * percent / 100, body.height - 2 * inset), CornerRadius(1.dp.toPx()))
+        }
+    }
+    Spacer(Modifier.width(5.dp))
+    if (charging) Symbol(R.drawable.ic_bolt, 16.dp, color = fill, description = "正在充电")
+    else if (plugged) Symbol(R.drawable.ic_plug, 16.dp, description = "已接电源")
+    Spacer(Modifier.width(5.dp))
+    Label(if (percent == null) "—" else "$percent%", 17, weight = FontWeight.Medium)
+}

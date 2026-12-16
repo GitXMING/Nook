@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Nook.Core/Nook.Core.csproj" />
+  <Project Path="Nook.Agent/Nook.Agent.csproj" />
+  <Project Path="Nook.Desktop/Nook.Desktop.csproj" />
+</Solution>

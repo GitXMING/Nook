@@ -1,0 +1,131 @@
+# Nook 产品与技术决策
+
+Nook 让用户在横屏平板上查看所选电脑的状态。产品的首要目标是让用户一眼看清当前负载、连接状态和数据是否仍在更新。
+
+[使用说明](../README.md) · [开发路线](DEVELOPMENT.md) · [界面规范](../DESIGN.md) · [验收规范](ACCEPTANCE.md) · [通信协议](PROTOCOL.md)
+
+## 产品范围
+
+- Android 平板使用原生应用，macOS、Windows 和 Linux 共用一套 .NET 主机端。桌面用户使用托盘菜单，无图形环境使用命令行。
+- 横屏一次看一台电脑，左右滑动切换。开启联动后，平板亮灭跟随支持显示事件的选中电脑，即使 USB 线接在另一台电脑上。
+- 同一台电脑优先用 USB，拔线自动转同一局域网的 Wi-Fi，插回后自动转 USB。切换连接方式不改变选中的电脑。
+- Mac mini 从本机 Magpie 获取 Codex 订阅额度和不做任何 Agent、渠道、供应商筛选的今日总用量。其他主机展示各自的机器状态。
+- 两个内置主题共用页面、数据和交互。主题是平板的全局偏好，切换电脑时保持不变。
+- 平板电量和充电状态来自 Android 系统。看板不控制充电策略，也不提供远程命令执行或无线调试入口。
+
+## 运行环境
+
+平板端最低支持 Android 8.1（API 27），以 1280 × 800 横屏作为布局检查基准。实际尺寸取决于窗口可用空间和系统密度。主机端的构建与验证范围见[运行条件](../README.md#运行条件)。
+
+## 技术栈
+
+平板界面使用 Compose。首页按主机分页，每页有三个实时指标区。Mac mini 另有一块低频更新的用量区。两类数据独立更新，用真机数据检查重绘成本。
+
+| 部分 | 技术选型 | 取舍 |
+| --- | --- | --- |
+| 平板 | Kotlin、Jetpack Compose、Material 3、`NookTheme`，`minSdk 27` | 单台直接渲染，多台用 [HorizontalPager](https://developer.android.com/develop/ui/compose/layouts/pager) 按主机翻页，用 [Canvas](https://developer.android.com/develop/ui/compose/graphics/draw/overview) 画短时曲线。通过系统窗口控制实现沉浸式全屏。 |
+| 状态与网络 | AndroidX ViewModel、Coroutines、StateFlow、OkHttp WebSocket | 按主机保存最新快照，指标、连接、额度独立更新。连接归应用管理，页面重建不重复连接。 |
+| 平板本地 | DataStore、Android Keystore | 保存主题标识、已配对主机和上次选择的主机。密钥由 Keystore 保护。曲线保留在内存，不建历史数据库。 |
+| 主机核心 | .NET 11、C#、[Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)、Kestrel | `Nook.Core` 负责采样、Magpie、配对、传输和屏幕事件。`System.Text.Json` 源生成协议帧，外部摘要按所需字段读取。 |
+| 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、配对和 USB 控制。无托盘的图形环境提供管理窗口。 |
+| 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态和批准配对。两种入口共享身份和核心实现，同一用户一次运行一个主机端。 |
+| 传输 | 版本化 JSON、[WebSocket over TLS](https://learn.microsoft.com/aspnet/core/fundamentals/native-aot?view=aspnetcore-11.0) | USB 通过 [ADB 反向端口转发](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server) 连接主机，Wi-Fi 使用 [DNS-SD](https://www.nuget.org/packages/Haukcode.Mdns/1.1.24) 发现同一局域网内的服务。两路共用设备身份和授权。 |
+
+`android/`、`host/` 和 `docs/` 分别包含平板端、主机端和文档。数据在本地网络传输，无需云端账号或独立中转服务。桌面托盘只用 Avalonia 原生菜单，不引入其他控件库。
+
+## 界面与主题
+
+### 首版视觉基准
+
+以下两张是 Mac mini 页的 1280 × 800 参考图，点击可看原图。图中读数仅供排版。实际界面右下角显示 Magpie「今日总用量」，计算口径见[用量说明](#codex-额度与今日总用量)，布局细节见[界面规范](../DESIGN.md)。数字、图表与控件使用 Compose 实时绘制。
+
+| 暗夜 · Midnight（默认） | 暮色 · Twilight |
+| --- | --- |
+| [![暗夜主题，黑底薄荷绿曲线与分段额度条](images/nook-midnight.png)](images/nook-midnight.png) | [![暮色主题，蓝色山景与暖色连续额度条](images/nook-twilight.png)](images/nook-twilight.png) |
+| 黑色底，白色主数字，细线分隔。CPU、内存、下载用薄荷绿，上传用淡紫。额度用薄荷绿分段条。 | 静态暮蓝山景，山脊和弯月靠下，文字留在暗色区域。CPU 和内存用冰蓝，下载用淡紫，上传用杏色。额度用暖色连续条。 |
+
+### 主题切换
+
+1. 首次启动默认「暗夜」`midnight`。在「设置 → 外观 → 主题」显示两套主题的缩略图、名称和选中状态。
+2. 点选后立即应用到首页、设置和所有主机页面。主题偏好只保存稳定标识 `midnight` 或 `twilight`。冷启动先读取 DataStore，再展示所选主题，避免先闪过暗夜。
+3. 切换时保留当前页、主机、连接、曲线历史和 Magpie 摘要。换主题不触发重连、数据请求或亮灭屏。
+4. 主题由用户手动选择，切换主机时沿用平板的当前主题。
+
+在应用根部使用 `NookTheme`，用 Material 3 的 `MaterialTheme` 管理通用颜色、字体和形状，通过 `CompositionLocal` 提供背景、图标、曲线、填充、端点和额度条样式。采样与连接逻辑独立于主题。新增同类主题时，补齐样式和预览资源并注册到主题列表即可，无需复制页面或更改主机端协议。
+
+### 首页与交互
+
+- **顶栏**固定显示 Nook、当前主机名、多主机时的分页位置、当前通道与连接状态、平板时间、电量、充电状态和设置入口。通道标识跟随选中的电脑。
+- **Mac mini 页**左侧约 60% 给 CPU、内存、网络，右侧约 40% 显示 Codex 额度与 Magpie 今日总用量。当前值比曲线更醒目，网络收发分行并保留方向与单位。额度区先读剩余百分比，再读本地重置时间。下方突出今日总 Token 数和调用次数，单列输入、输出和缓存。多窗口按实际返回内容排列，多账号点按名称切换。
+- **其他电脑页**沿用同一组指标，曲线扩展到整行。不保留空的 Codex 栏，每台电脑的在线状态独立。顶部可点主机名切换，横滑翻页时不触发图表拖动。
+- **共同规则**使用系统字体和等宽数字，异常状态同时给出文字提示。点击区域至少 48 dp，首页无需纵向滚动。启动、重新获得窗口焦点和系统导航栏恢复后均进入沉浸模式，边缘上滑临时显示三键。暮色的背景单独加载，指标刷新时不重复解码。
+- **交互反馈**新设备从「添加电脑」开始。主机离线时曲线留空缺，保留最后一次有效值并标明「离线 · 最后更新 21:35」。Magpie 的额度或用量接口不可用时，分别提示对应区域。机器曲线不受影响。
+
+### 刷新与性能
+
+采样与绘制的性能测量方法见[验收规范](ACCEPTANCE.md#测量口径)。
+
+| 数据 | 采样与呈现 |
+| --- | --- |
+| CPU | 主机按 1 秒差分计算整机忙碌比例，范围 0–100%。首个采样周期无差值，先显示「采集中」。 |
+| 内存 | macOS 使用匿名页、锁定页与压缩器实际占页，扣除可清除页。Windows 和 Linux 使用物理总量减去可用量。 |
+| 上行和下行 | 对活动网络接口的字节计数做时间差分。切换接口或从睡眠恢复时重新建立基线，避免重复统计 VPN 隧道或出现虚假尖峰。 |
+| 曲线 | 每台主机每条曲线只保留最近 60 秒。只更新有变化的区域，非当前页、熄屏后停止绘图，恢复时读取最新快照，不补画积压帧。 |
+| Magpie | 按 60 秒读一次 Magpie 本地缓存与汇总，显示数据本身的更新时间。滑动和高频指标刷新都不触发上游额度查询。 |
+
+## 数据和控制边界
+
+```mermaid
+flowchart LR
+    A["Avalonia 托盘"] --> C["Nook.Core · Agent"]
+    B["无桌面命令行"] --> C
+    M["Mac mini 本机 Magpie"] -->|仅 mini| C
+    H["PlatformMonitor 及平台采样"] --> C
+    C --> S["NookServer"]
+    S -->|USB 或局域网 WSS| P["HostConnections"]
+    P --> V["DashboardViewModel"]
+    V --> D["NookApp · 当前主机的看板"]
+    V -->|授权且来自当前主机的新事件| F["MainActivity.applyScreenEvent"]
+```
+
+### 多主机、双通道与亮灭屏
+
+主机端负责 USB 接入和重新插线时的 `adb reverse` 转发。局域网通过 mDNS 发现主机。每台电脑独立配对。两端核对比对码后由电脑确认。此后 USB 和 Wi-Fi 共用证书身份与授权，主机名、IP 和网络可见性不能代替授权。详见[通信协议](PROTOCOL.md)。
+
+```mermaid
+flowchart TD
+    S["选择电脑，或连接情况变化"] --> Q{"选中主机的 USB 已认证且收到完整快照？"}
+    Q -->|是| U["采用 USB 数据"]
+    Q -->|否| W{"同一主机的 Wi-Fi 已认证且收到完整快照？"}
+    W -->|是| L["采用 Wi-Fi 数据"]
+    W -->|否| O["保留上次读数，标记离线，不关屏"]
+    U --> E{"收到选中主机在当前通道发来的新屏幕事件？"}
+    L --> E
+    E -->|是| P["按联动设置处理明确的亮屏或息屏事件"]
+    E -->|否| I["保持平板亮灭状态"]
+```
+
+- **主机选择**在翻页停稳后生效，按稳定设备标识记住选择。切至显示器已休眠的电脑时先显示「已休眠」，避免刚滑过去就黑屏。底层断开或休眠不自动跳页。
+- **通道切换**先验证新通道身份、取得快照，再把它设为当前来源。丢弃旧连接迟到的消息。USB 只对实际连接的电脑生效。若数据线接在第一台电脑上，平板选中第二台电脑，第二台仍通过 Wi-Fi 传输，第一台的休眠事件没有联动权限。
+- **屏幕跟随**由 `PlatformMonitor` 识别显示器状态变化。macOS 使用 CoreGraphics，Windows 使用会话显示电源通知，Linux 在有相应能力时使用 X11 DPMS 或 GNOME Mutter。无显示器、接口不可用、初次采样均不生成亮灭事件。整机休眠可能来不及通知平板，断线不能推断为息屏。未收到的旧事件不补发。
+- **本机授权**默认关闭。开启时仅申请[设备管理员锁屏策略](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#lockNow())，由平板本机执行，运行时显示前台服务通知。关闭时撤销授权。手动锁屏后的亮屏仍遵守系统解锁要求。
+- **无线待机**单独验证。Android 8.1 [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) 可能暂停网络。USB 下 ADB 手动唤醒不代表长时间待机后仍能无线唤醒。
+
+### Codex 额度与今日总用量
+
+仅在 Mac mini 上启用 [Magpie 读取器](../host/Nook.Core/Magpie.cs)。从主机用户目录下的 `.config/magpie/gateway.json` 获取端口，通过回环地址读取两份摘要。下表基于 Magpie 0.1.6501。
+
+| 用途 | 接口与显示口径 |
+| --- | --- |
+| 订阅额度 | [额度缓存](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3301-L3333) `GET /v1/magpie/quotas?kept=1`。从 `data` 选 `provider=codex`，按账号读取 `windows[].name`、`remaining`、`resetsAt` 和上次读取时间 `readAt`。 |
+| 今日总用量 | [请求汇总](https://github.com/yetone/magpie/blob/v0.1.6501/docs/reference.md#L3559-L3578) `GET /v1/magpie/usage/requests?period=today&limit=1`。仅限制明细条数，使用整份汇总。按 Magpie 界面的 [allTokens](https://github.com/yetone/magpie/blob/v0.1.6501/internal/gui/assets/app.js#L19051) 计算 `input + output + cache_read + cache_write`。缓存为后两项之和，调用次数取 `calls`。不重复加 `reasoning`，不把明细记录数 `total` 当用量。 |
+
+订阅区只展示实际返回的 Codex 窗口。缺失与真实 0% 分开，多个账号分开显示。下方的总用量覆盖该主机的 Magpie 今日全部 Agent、渠道和供应商，独立于账号和订阅筛选。各主机的统计独立。
+
+只传展示所需的数值、时间、窗口名和匿名账号标识。邮箱、密钥、会话、项目路径和请求明细不得离开主机。两份摘要独立更新，任一读取失败不影响另一项。
+
+## 权限与数据边界
+
+- 日常看板只展示主机主动发送的指标与状态。授权管理由电脑端的本地用户发起。外部消息不能拼接成系统命令。
+- USB 调试限可信电脑使用。局域网直接连接 Nook 的加密服务，不需要开放网络 ADB。
+- 屏幕联动需要单独的本地授权。没有显示器事件的主机仍可正常提供机器指标。连接中断不会触发关屏。
