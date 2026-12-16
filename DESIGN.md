@@ -25,6 +25,8 @@ colors:
 
 在桌边一眼读出当前值和剩余额度，靠近后能看清趋势、单位和更新时间。首页用留白或细线分区，数字和曲线直接画在背景上。按 [B1、B2](docs/ACCEPTANCE.md#验收矩阵) 在 1280 × 800 横屏核对两种主题。
 
+下文尺寸对应当前横屏平板。手机和平板的[横屏适配与自由编排](.agents/notes/proposed/android-widgets.md)以及[电脑端管理窗口](.agents/notes/proposed/desktop-management.md)仍在规划中。
+
 ## Colors
 
 [NookTheme.kt](android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 的 `themes` 定义两套 `NookStyle`。通用控件取 `MaterialTheme.colorScheme`，图表取 `LocalStyle.current`。`line` 同时用于 CPU、内存和主色。
@@ -47,6 +49,14 @@ colors:
 
 - [HostPage](android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 位于 58 dp 顶栏下方，左右各留 27 dp。`host.isMini` 时两栏权重为 0.62 和 0.38，中线两侧各留 23 dp。其他主机的三行指标等高铺满整宽。首页不纵向滚动，点击目标至少 48 dp。
 - 暗夜用满顶栏下方高度，读数列宽 185 dp。`showGuides` 开启指标图标、分隔线和每图 5 条水平参考线。暮色关闭这些元素，读数列宽 155 dp，内容只占可用高度的上方 70%。`Backdrop` 用 `ContentScale.Crop` 铺满 [静态山景](android/app/src/main/res/drawable-nodpi/nook_twilight.png)，让下方山脊和弯月露出。
+
+### 横屏适配规划
+
+手机和平板只设计横屏布局。按窗口实际可用宽高排布，长宽比相同的屏幕也要分别检查可读性。1280 × 800 是现有平板的对照基准，避免把整页等比缩小到手机上。
+
+- **高度有限**　先减少上下留白和辅助说明，保留主机、连接状态、读数和单位。暮色主题按可用高度调整山景留白，确保读数与背景有足够对比。
+- **宽度有限**　优先保留读数和操作区，缩减栏间距，订阅明细可点开查看。宽度充足时给曲线和并排组件更多空间，曲线仍展示最近 60 秒。
+- **操作区域**　首页无需纵向滚动。配对和设置允许滚动，8 位比对码应完整可见。布局紧凑时仍保留至少 48 dp 的点击区域。
 
 ## Components
 
