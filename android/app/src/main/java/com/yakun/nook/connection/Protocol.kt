@@ -12,7 +12,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal const val PORT = 48231
-internal const val PROTOCOL_VERSION = 3
+internal const val PROTOCOL_VERSION = 4
 
 internal fun request(type: String, token: String, model: String): String = JSONObject()
     .put("v", PROTOCOL_VERSION)
@@ -26,13 +26,28 @@ internal fun JSONObject.readHello(fingerprint: String): Host {
     return Host(fingerprint, label("name"))
 }
 
-internal class Snapshot(val sample: Sample, val ai: AiSummary?)
+internal data class Snapshot(val seq: Long, val name: String, val sample: Sample, val ai: AiSummary?)
 
-internal fun JSONObject.readSnapshot(): Snapshot {
+internal fun JSONObject.readState(type: String, previous: Snapshot?): Snapshot {
+    val seq = count("seq")
+    if (previous != null && seq != previous.seq + 1) throw JSONException("State sequence gap")
+    if (type == "snapshot") {
+        return Snapshot(seq, label("name"), getJSONObject("sample").readSample(), readSummary())
+    }
+    if (previous == null) throw JSONException("Missing snapshot")
+    return when (type) {
+        "metrics" -> previous.copy(seq = seq, sample = readSample())
+        "sharing" -> previous.copy(seq = seq, ai = readSummary())
+        "ai" -> previous.copy(seq = seq, ai = readChanges(previous.ai ?: throw JSONException("AI disabled")))
+        else -> throw JSONException("Unknown update")
+    }
+}
+
+private fun JSONObject.readSample(): Sample {
     val total = count("memoryTotal")
     val used = count("memoryUsed")
     if (total == 0L || used > total) throw JSONException("Invalid memory sample")
-    val sample = Sample(
+    return Sample(
         at = count("at"),
         cpu = nullable("cpu") { percent("cpu") },
         memoryUsed = used,
@@ -40,10 +55,11 @@ internal fun JSONObject.readSnapshot(): Snapshot {
         down = nullable("down") { count("down") },
         up = nullable("up") { count("up") }
     )
-    return Snapshot(sample, nullable("ai") { getJSONObject("ai").readAi() })
 }
 
 private val accountId = Regex("[0-9a-f]{16}")
+
+private fun JSONObject.readSummary(): AiSummary? = nullable("ai") { getJSONObject("ai").readAi() }
 
 private fun JSONObject.readAi(): AiSummary {
     val source = label("source")
@@ -53,12 +69,37 @@ private fun JSONObject.readAi(): AiSummary {
     val shareQuotas = flag("shareQuotas")
     if (!shareTotal && !shareProviders && !shareQuotas) throw JSONException("Empty AI scope")
 
-    val total = nullable("total") {
-        if (!shareTotal || checkedAt == null) throw JSONException("Unexpected total")
+    return AiSummary(
+        source, checkedAt, shareTotal, shareProviders, shareQuotas,
+        readTotal(shareTotal && checkedAt != null),
+        readProviders(shareProviders && checkedAt != null),
+        readAccounts(shareQuotas && checkedAt != null)
+    )
+}
+
+private fun JSONObject.readChanges(previous: AiSummary): AiSummary {
+    // A null group retains its value. A null field inside a replacement clears it.
+    val ledger = nullable("ledger") { getJSONObject("ledger") }
+    val quotas = nullable("quotas") { getJSONObject("quotas") }
+    if (ledger != null && !previous.shareTotal && !previous.shareProviders) throw JSONException("Unexpected ledger")
+    if (quotas != null && !previous.shareQuotas) throw JSONException("Unexpected quotas")
+    return previous.copy(
+        checkedAt = count("checkedAt"),
+        total = if (ledger == null) previous.total else ledger.readTotal(previous.shareTotal),
+        providers = if (ledger == null) previous.providers else ledger.readProviders(previous.shareProviders),
+        accounts = if (quotas == null) previous.accounts else quotas.readAccounts(true)
+    )
+}
+
+private fun JSONObject.readTotal(allowed: Boolean): Usage? =
+    nullable("total") {
+        if (!allowed) throw JSONException("Unexpected total")
         getJSONObject("total").readUsage()
     }
-    val providers = nullable("providers") {
-        if (!shareProviders || checkedAt == null) throw JSONException("Unexpected providers")
+
+private fun JSONObject.readProviders(allowed: Boolean): List<ProviderUsage>? =
+    nullable("providers") {
+        if (!allowed) throw JSONException("Unexpected providers")
         val names = mutableSetOf<String>()
         getJSONArray("providers").objects {
             val name = it.label("provider")
@@ -66,8 +107,10 @@ private fun JSONObject.readAi(): AiSummary {
             ProviderUsage(name, it.getJSONObject("usage").readUsage())
         }
     }
-    val accounts = nullable("accounts") {
-        if (!shareQuotas || checkedAt == null) throw JSONException("Unexpected accounts")
+
+private fun JSONObject.readAccounts(allowed: Boolean): List<Account>? =
+    nullable("accounts") {
+        if (!allowed) throw JSONException("Unexpected accounts")
         val ids = mutableSetOf<String>()
         getJSONArray("accounts").objects { account ->
             val id = account.label("id")
@@ -88,8 +131,6 @@ private fun JSONObject.readAi(): AiSummary {
             )
         }
     }
-    return AiSummary(source, checkedAt, shareTotal, shareProviders, shareQuotas, total, providers, accounts)
-}
 
 private fun JSONObject.flag(key: String): Boolean =
     get(key) as? Boolean ?: throw JSONException("Expected boolean: $key")

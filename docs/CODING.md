@@ -39,7 +39,7 @@
 
 - `Nook.Core` 保持独立，不依赖桌面、窗口或终端。平台代码集中在 `Platforms/`。`Nook.Desktop` 和 `Nook.Agent` 调用同一套主机逻辑，命令行通过当前系统用户的本地管道控制实例，网络协议不提供管理命令。
 - 遵循 [C# 编码约定](https://learn.microsoft.com/dotnet/csharp/fundamentals/coding-style/coding-conventions)。私有状态按类内命名保持一致，异步方法以 `Async` 结尾，遵守取消语义。只在平台回调和事件入口使用必要的 `async void`，不丢弃后台故障。
-- `NookServer` 只在锁内更改对端和授权状态。每个连接有独立的有界发送队列。每轮只采样、编码一次，慢客户端不能阻塞其他客户端。认证成功后等下一次采样。网络等待不占用 UI 线程。
+- `NookServer` 只在锁内更改对端和授权状态。每个连接有独立的有界发送队列。每轮只采样一次，同种内容只编码一次，慢客户端不能阻塞其他客户端。新通道首次成功采样时先发完整状态，之后才接受增量和实时事件。网络等待不占用 UI 线程。
 - 使用 [Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) 可裁剪的实现。协议读写用 `System.Text.Json` 源生成元数据，外部摘要用 `JsonDocument` 读取所需字段，系统调用用 `LibraryImport`。不通过关闭分析器或压制 IL2026、IL3050 消除报错。
 - Avalonia 控件只从 UI 线程更新，原生菜单复用同一个 `NativeMenu`。菜单展开、关闭和状态刷新不能重启主机。托盘图标与应用图标分别设计、分别在实际显示尺寸检查。
 - 计时器、系统通知、原生句柄、子进程、连接和转发均有释放路径。只清理本程序持有的资源，不停止用户的 ADB 服务，不移除其他应用的转发。

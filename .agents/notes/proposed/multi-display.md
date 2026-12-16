@@ -29,7 +29,7 @@ flowchart LR
 1. **一台显示设备一份授权**　继续由电脑用户核对比对码。[ServerIdentity](../../../host/Nook.Core/Network/ServerIdentity.cs) 保存授权编号、凭据摘要、型号和可选别名。[NookServer](../../../host/Nook.Core/Network/NookServer.cs) 按授权归属管理连接。名称、IP 和 USB 传输编号不能代替配对身份。
 2. **按设备管理通道**　同一台显示设备用同一份授权连接这台电脑的 USB 和 Wi-Fi。区分已授权、在线和待确认。断开最后一条通道只改变在线状态。明确撤销后，该设备所有通道停止接收数据，旧凭据重连失败，其他设备不受影响。
 3. **同步所有管理入口**　[Agent.Status](../../../host/Nook.Core/Agent.cs) 汇总设备与通道。[AgentMenu](../../../host/Nook.Desktop/AgentMenu.cs) 和 [LocalControl](../../../host/Nook.Core/LocalControl.cs) 按编号操作指定设备。管理命令只通过当前系统用户的本机管道执行，详见[本机管理](../../../README.md#本机管理)。
-4. **共用采集，独立展示**　沿用 [NookServer.Broadcast](../../../host/Nook.Core/Network/NookServer.cs) 的共享编码与独立队列。各屏独立选择电脑、主题和联动权限。每块屏只响应当前电脑、当前通道的新事件，换页或断线不触发亮灭屏。
+4. **共用采集，独立展示**　沿用 [NookServer.Publish 与 Broadcast](../../../host/Nook.Core/Network/NookServer.cs) 的共享编码与独立队列。各屏独立选择电脑、主题和联动权限。每块屏只响应当前电脑、当前通道的新事件，换页或断线不触发亮灭屏。
 
 ## USB 发现与清理
 
@@ -55,6 +55,10 @@ flowchart LR
 | 多屏实机 | 未验证 | 本机客户端只能验证协议和授权。尚需第二台 Android 设备核对同时插线、分别拔插、重启、各自的界面与联动、逐台撤销和退出清理 |
 | Wi-Fi 发现与连接 | 部分通过 | 桌面版重启后，小米 14 的 mDNS 记录出现本机服务，地址和端口匹配。主机正在监听，但手机经 Wi-Fi 直连 TCP 48231 超时，尚未建立无线通道 |
 | 多通道与跨主机切换 | 未验证 | 需在局域网连通后验证多台 Wi-Fi、USB 与 Wi-Fi 混用和切换到第二台电脑 |
+
+### macOS 与平板补验
+
+**部分通过**　2026-12-16，协议 v4，Mac mini 与 Android 8.1 平板在临时测量端口完成单 USB、单 Wi-Fi、双通道各 30 分钟对照。前台逻辑暂停和恢复 USB，平板切到 Wi-Fi 再回到 USB。另验证暂停主机后离线、恢复双路及撤销整台设备。两份授权三路仅在回环 WSS 验证，不能代替两台实机。见[首帧、接管与恢复](host-efficiency.md#首帧接管与恢复)。
 
 ## 待补验
 

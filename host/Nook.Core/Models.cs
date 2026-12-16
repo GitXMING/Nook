@@ -32,6 +32,18 @@ public sealed record SubscriptionOption(string Id, string Provider);
 internal sealed record AiSummary(string Source, long? CheckedAt, bool ShareTotal, bool ShareProviders,
     bool ShareQuotas, Usage? Total, ProviderUsage[]? Providers, Account[]? Accounts)
 {
+    public AiUpdate ChangesSince(AiSummary previous, long sequence)
+    {
+        // A query timestamp advances even when both responses are unchanged.
+        bool ledgerChanged = Total != previous.Total || !Same(Providers, previous.Providers);
+        bool quotasChanged = !Same(Accounts, previous.Accounts);
+        return new(sequence, CheckedAt ?? throw new InvalidOperationException("缺少本轮查询时间"),
+            ledgerChanged ? new(Total, Providers) : null, quotasChanged ? new(Accounts) : null);
+    }
+
+    private static bool Same<T>(T[]? left, T[]? right) =>
+        left == null ? right == null : right != null && left.SequenceEqual(right);
+
     public string Status()
     {
         if (CheckedAt is not long at) return $"{Source} · 采集中";
@@ -44,6 +56,13 @@ internal sealed record AiSummary(string Source, long? CheckedAt, bool ShareTotal
 }
 
 internal sealed record ProviderUsage(string Provider, Usage Usage);
-internal sealed record Account(string Id, string Provider, long? ReadAt, QuotaWindow[]? Windows);
+internal sealed record Account(string Id, string Provider, long? ReadAt, QuotaWindow[]? Windows)
+{
+    public bool Equals(Account? other) => other != null && Id == other.Id && Provider == other.Provider &&
+        ReadAt == other.ReadAt && (Windows == null ? other.Windows == null :
+            other.Windows != null && Windows.SequenceEqual(other.Windows));
+
+    public override int GetHashCode() => HashCode.Combine(Id, Provider, ReadAt);
+}
 internal sealed record QuotaWindow(string Name, double Remaining, long? ResetsAt);
 internal sealed record Usage(long TotalTokens, long Input, long Output, long Cached, long Calls);

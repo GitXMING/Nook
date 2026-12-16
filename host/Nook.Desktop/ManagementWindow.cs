@@ -12,6 +12,7 @@ internal sealed class ManagementWindow : Window
     private readonly Agent _agent;
     private readonly DesktopSettings _settings;
     private readonly Action<Func<Task>> _run;
+    private readonly TextBlock _name = Heading("");
     private readonly TextBlock _summary = Text();
     private readonly TextBlock _error = Text();
     private readonly StackPanel _devices = new() { Spacing = 16 };
@@ -55,14 +56,13 @@ internal sealed class ManagementWindow : Window
             });
         };
 
-        var name = Heading(agent.Status.Name);
-        name.FontSize = 22;
-        name.MaxLines = 1;
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        _name.FontSize = 22;
+        _name.MaxLines = 1;
+        _name.TextTrimming = TextTrimming.CharacterEllipsis;
         var overview = new StackPanel
         {
             Spacing = 8, Margin = new Thickness(0, 0, 0, 16),
-            Children = { name, _summary, _error }
+            Children = { _name, _summary, _error }
         };
         DockPanel.SetDock(overview, Dock.Top);
         var pages = new TabControl
@@ -95,6 +95,7 @@ internal sealed class ManagementWindow : Window
 
     public void Refresh(AgentStatus status, string? commandError, bool busy)
     {
+        _name.Text = status.Name;
         _summary.Text = $"{status.Service}\n{status.Metrics}";
         _error.Text = commandError ?? status.Error;
         _error.IsVisible = _error.Text != null;

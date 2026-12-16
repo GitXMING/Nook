@@ -42,13 +42,21 @@ data class ScreenEvent(val id: String, val awake: Boolean, val receivedAtNanos: 
 class HostConnections(context: Context, scope: CoroutineScope) {
     private class Link(val host: Host, val transport: Transport, val socket: WebSocket) {
         var latest: Snapshot? = null
-        var receivedAt = SystemClock.elapsedRealtime()
-        val stale get() = SystemClock.elapsedRealtime() - receivedAt > 5_000
+        var receivedAtNanos = SystemClock.elapsedRealtimeNanos()
+        val stale get() = SystemClock.elapsedRealtimeNanos() - receivedAtNanos > 5_000_000_000L
         val id get() = host.id
+
+        fun canTakeOver(paired: PairedHost): Boolean {
+            val snapshot = latest ?: return false
+            if (stale) return false
+            val last = paired.state.history.lastOrNull() ?: return true
+            return snapshot.sample.at > last.at || (snapshot.sample.at == last.at && snapshot.seq >= paired.sequence)
+        }
     }
 
     private class PairedHost(val record: PairRecord) {
         var state = record.host
+        var sequence = 0L
         @Volatile
         var sourceSinceNanos = SystemClock.elapsedRealtimeNanos()
             private set
@@ -256,10 +264,10 @@ class HostConnections(context: Context, scope: CoroutineScope) {
                 disconnect(link)
                 publish()
             }
-            "snapshot" -> update(link, message)
+            "snapshot", "metrics", "sharing", "ai" -> update(link, type, message, receivedAtNanos)
             "screen" -> {
                 val host = pairedHosts[link.id] ?: return
-                if (host.source !== link || receivedAtNanos <= host.sourceSinceNanos) return
+                if (host.source !== link || link.stale || receivedAtNanos <= host.sourceSinceNanos) return
                 val awake = message.get("awake") as? Boolean ?: throw JSONException("Invalid screen event")
                 host.state = host.state.copy(asleep = !awake)
                 publish()
@@ -280,23 +288,25 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         }
         pairedHosts[link.id] = PairedHost(record)
         links.filter { it.id == link.id }.forEach {
-            it.receivedAt = SystemClock.elapsedRealtime()
+            it.receivedAtNanos = SystemClock.elapsedRealtimeNanos()
             if (it !== link) it.socket.send(request("auth", record.token, model))
         }
         error = null
         publish()
     }
 
-    private fun update(link: Link, message: JSONObject) {
+    private fun update(link: Link, type: String, message: JSONObject, receivedAtNanos: Long) {
         val host = pairedHosts[link.id] ?: throw JSONException("Unpaired host")
-        val snapshot = message.readSnapshot()
+        if (link.stale) throw IOException("Expired channel")
         val previous = link.latest
-        if (previous != null && snapshot.sample.at <= previous.sample.at) return
-        link.latest = snapshot
-        link.receivedAt = SystemClock.elapsedRealtime()
-        if (host.source != null && host.source !== link) {
-            if (link.transport != Transport.USB || snapshot.sample.at < host.state.history.last().at) return
+        val snapshot = message.readState(type, previous)
+        if (snapshot.sample !== previous?.sample) {
+            if (previous != null && snapshot.sample.at <= previous.sample.at) throw JSONException("Old sample")
+            link.receivedAtNanos = receivedAtNanos
         }
+        link.latest = snapshot
+        if (!link.canTakeOver(host)) return
+        if (host.source != null && host.source !== link && link.transport != Transport.USB) return
         selectSource(host, link)
         publish()
     }
@@ -311,22 +321,18 @@ class HostConnections(context: Context, scope: CoroutineScope) {
 
         host.error = null
         val snapshot = checkNotNull(link.latest)
+        host.sequence = snapshot.seq
         val sample = snapshot.sample
         val history = host.state.history
-        val last = history.lastOrNull()
-        if (last != null && sample.at <= last.at) {
-            host.state = host.state.copy(transport = link.transport)
-            return
-        }
-        val recent = buildList(history.size + 1) {
+        val recent = if (history.lastOrNull()?.at == sample.at) history else buildList(history.size + 1) {
             history.filterTo(this) { it.at > sample.at - 60_000 }
             add(sample)
         }
-        host.state = link.host.copy(
+        host.state = host.state.copy(
+            name = snapshot.name,
             transport = link.transport,
             history = recent,
-            ai = if (snapshot.ai == host.state.ai) host.state.ai else snapshot.ai,
-            asleep = host.state.asleep
+            ai = snapshot.ai
         )
     }
 
@@ -339,7 +345,7 @@ class HostConnections(context: Context, scope: CoroutineScope) {
         }
         val host = pairedHosts[link.id]
         if (host != null && host.source === link) {
-            selectSource(host, links.firstOrNull { it.id == link.id && it.latest != null && !it.stale })
+            selectSource(host, links.firstOrNull { it.id == link.id && it.canTakeOver(host) })
         }
     }
 

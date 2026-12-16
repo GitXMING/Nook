@@ -63,7 +63,7 @@ public sealed class Agent : IAsyncDisposable
         }
 
         monitor = new PlatformMonitor();
-        server = new NookServer(directory, monitor.Name);
+        server = new NookServer(directory, () => monitor.Name);
         sharingFile = Path.Combine(directory, "sharing.json");
         var initial = UsageSharing.Load(sharingFile);
         lock (usageGate) ApplySharing(initial);
@@ -83,24 +83,35 @@ public sealed class Agent : IAsyncDisposable
 
     private async Task SampleAsync(PlatformMonitor platform, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        while (!token.IsCancellationRequested)
         {
-            try
+            var (online, changed) = Server.Audience();
+            platform.Reset();
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(online ? 1 : 5));
+            while (!changed.IsCompleted && !token.IsCancellationRequested)
             {
-                var sample = platform.Sample();
-                lock (usageGate) Server.Publish(sample, usage);
-                string cpu = sample.Cpu is { } value ? $"{value:F0}%" : "采集中";
-                sampleText = $"CPU {cpu} · 内存 {sample.MemoryUsed / 1073741824d:F1} GB" +
-                    (platform.CanWatchDisplay ? "" : " · 无屏幕事件");
-                error = null;
+                try
+                {
+                    var sample = platform.Sample(online);
+                    if (online)
+                    {
+                        lock (usageGate) Server.Publish(changed, sample, usage);
+                    }
+                    string cpu = sample.Cpu is { } value ? $"{value:F0}%" : "采集中";
+                    string detail = online
+                        ? (platform.CanWatchDisplay ? "" : " · 无屏幕事件")
+                        : $" · 空闲采样 {DateTimeOffset.FromUnixTimeMilliseconds(sample.At).ToLocalTime():HH:mm:ss}";
+                    sampleText = $"CPU {cpu} · 内存 {sample.MemoryUsed / 1073741824d:F1} GB{detail}";
+                    error = null;
+                }
+                catch (Exception ex) when (ex is Win32Exception or IOException or InvalidDataException or NetworkInformationException or SocketException)
+                {
+                    sampleText = "采样暂不可用";
+                    error = ex.Message;
+                }
+                await Task.WhenAny(changed, timer.WaitForNextTickAsync(token).AsTask());
             }
-            catch (Exception ex) when (ex is Win32Exception or IOException or InvalidDataException or NetworkInformationException or SocketException)
-            {
-                sampleText = "采样暂不可用";
-                error = ex.Message;
-            }
-        } while (await timer.WaitForNextTickAsync(token));
+        }
     }
 
     public async Task<SubscriptionOption[]> ListAccountsAsync()
@@ -128,6 +139,7 @@ public sealed class Agent : IAsyncDisposable
                 throw new InvalidOperationException("共享设置已更改，请重新查看后再保存");
             value.Save(sharingFile ?? throw new InvalidOperationException("主机尚未启动"));
             ApplySharing(value);
+            Server.PublishSharing(usage);
             if (sharingChanged.CurrentCount == 0) sharingChanged.Release();
         }
     }
@@ -161,13 +173,18 @@ public sealed class Agent : IAsyncDisposable
             lock (usageGate)
             {
                 if (!ReferenceEquals(current, sharing)) continue;
+                Server.PublishUsage(usage ?? throw new InvalidOperationException("共享未启用"), result.Summary);
                 (usage, usageError) = result;
             }
             await sharingChanged.WaitAsync(TimeSpan.FromMinutes(1), token);
         }
     }
 
-    private void OnNetworkChanged(object? sender, EventArgs e) => Interlocked.Exchange(ref networkChanged, 1);
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        monitor?.NetworkChanged();
+        Interlocked.Exchange(ref networkChanged, 1);
+    }
 
     private async Task MaintainConnectionsAsync(CancellationToken token)
     {

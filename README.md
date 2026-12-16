@@ -30,7 +30,7 @@
 
 <p align="center"><sub>Mac mini 主题参考图 · 点击查看原图，读数仅作示例</sub></p>
 
-编译时，风扇响了几秒又安静下来。刚才 CPU 占用有多高？不用切出编辑器，往桌边看一眼，那段曲线还在。Nook 每秒更新一次，用曲线记录**最近 60 秒**的 CPU 占用、内存用量和上下行网速。
+编译时，风扇响了几秒又安静下来。刚才 CPU 占用有多高？不用切出编辑器，往桌边看一眼，那段曲线还在。看板在线时，Nook 每秒更新一次，用曲线记录**最近 60 秒**的 CPU 占用、内存用量和上下行网速。
 
 ## 快速开始
 
@@ -75,9 +75,11 @@
 | 局域网 | 两端接入同一可信局域网，允许 Nook 访问本地网络 |
 | USB | 电脑安装支持 `adb track-devices --proto-text` 的 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)。每台显示设备通过数据线连接，开启 USB 调试，只授权可信电脑 |
 
-**验证进度**　Windows x64 桌面版和命令行版均已完成 Native AOT 发布，并分别与小米 14 通过 USB 实机连接。此前 Android 平板与 Apple Silicon Mac mini 已完成连接验证，Linux x64 已通过目标编译。多屏和跨平台的覆盖情况见[验收记录](.agents/notes/proposed/multi-display.md#验收记录)。
+**验证进度**　[协议 v4 实测](.agents/notes/proposed/host-efficiency.md#验收记录)覆盖 Mac mini 与 Android 8.1 平板的 USB、Wi-Fi 和双通道。此前 Windows x64 桌面版和命令行版均已完成 Native AOT 发布，并分别与小米 14 通过 USB 实机连接。Linux x64 已通过目标编译。多屏和跨平台的覆盖情况见[验收记录](.agents/notes/proposed/multi-display.md#验收记录)。
 
 ## 本机管理
+
+没有看板在线时，电脑端每 5 秒更新一次本机 CPU 和内存，显示采样时间，暂停网速和亮灭屏检测。首块屏幕连上后立即恢复每秒采样，CPU 和网速先显示「采集中」。已开启的 Magpie 共享仍每分钟查询一次，只有变化的额度和用量会重新传输。
 
 在托盘菜单点「打开管理窗口」。有托盘时，关掉管理窗口仍会采集和发送数据。没有托盘的图形环境会直接显示窗口，关窗即退出。
 
@@ -112,7 +114,7 @@ Nook 从 `~/.config/magpie/gateway.json` 读取端口。设置了 `XDG_CONFIG_HO
 
 手机或平板通过 mDNS 服务 `_nook._tcp.` 发现局域网内的电脑。每台设备单独授权，其 USB 和 Wi-Fi 共用同一份配对身份，通过 TCP 48231 上的 TLS WebSocket 传输数据。请仅允许可信局域网访问该端口。本机管理命令只对当前系统用户开放，不通过网络提供。
 
-两端请一起升级到[协议 v3](docs/PROTOCOL.md)。电脑端只读取 `displays.json` 中的设备授权，Magpie 的共享选项保存在 `sharing.json`。已有多屏配对继续有效，未迁移的旧版单设备授权需重新配对。
+两端请一起升级到[协议 v4](docs/PROTOCOL.md)。电脑端只读取 `displays.json` 中的设备授权，Magpie 的共享选项保存在 `sharing.json`。已有多屏配对继续有效，未迁移的旧版单设备授权需重新配对。
 
 macOS 将主机身份保存在 `~/Library/Application Support/Nook/`，Windows 和 Linux 使用当前用户的 `LocalApplicationData/Nook`。请勿将主机身份或配对文件打入安装包或复制到其他电脑。
 

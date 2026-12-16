@@ -14,9 +14,13 @@ internal record Message(string Type)
     public int V => Protocol.Version;
 }
 
-internal sealed record Snapshot(
-    long At, double? Cpu, long MemoryUsed, long MemoryTotal, long? Down, long? Up,
-    AiSummary? Ai) : Message("snapshot");
+internal sealed record Snapshot(long Seq, string Name, Metrics Sample, AiSummary? Ai) : Message("snapshot");
+internal sealed record SampleUpdate(
+    long Seq, long At, double? Cpu, long MemoryUsed, long MemoryTotal, long? Down, long? Up) : Message("metrics");
+internal sealed record SharingUpdate(long Seq, AiSummary? Ai) : Message("sharing");
+internal sealed record LedgerUpdate(Usage? Total, ProviderUsage[]? Providers);
+internal sealed record QuotaUpdate(Account[]? Accounts);
+internal sealed record AiUpdate(long Seq, long CheckedAt, LedgerUpdate? Ledger, QuotaUpdate? Quotas) : Message("ai");
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
@@ -26,9 +30,12 @@ internal sealed record Snapshot(
 [JsonSerializable(typeof(Screen))]
 [JsonSerializable(typeof(Failure))]
 [JsonSerializable(typeof(Snapshot))]
+[JsonSerializable(typeof(SampleUpdate))]
+[JsonSerializable(typeof(SharingUpdate))]
+[JsonSerializable(typeof(AiUpdate))]
 internal partial class Protocol : JsonSerializerContext
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     public static async Task<Request?> ReadRequestAsync(WebSocket socket, CancellationToken token)
     {

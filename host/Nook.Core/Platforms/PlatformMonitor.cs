@@ -19,6 +19,9 @@ internal sealed class PlatformMonitor : IDisposable
     private readonly ISystemProbe probe;
     private Dictionary<string, Bytes> previous = [];
     private Dictionary<string, Bytes> current = [];
+    private NetworkInterface[]? macAdapters;
+    private int networkChanged;
+    private long enumeratedAt;
     private SystemCounters last;
     private long lastTimestamp;
     private long lastSampleTime;
@@ -30,30 +33,38 @@ internal sealed class PlatformMonitor : IDisposable
             : OperatingSystem.IsLinux() ? new LinuxProbe()
             : OperatingSystem.IsWindows() ? new WindowsProbe()
             : throw new PlatformNotSupportedException("不支持此操作系统的主机指标");
-        lastAwake = probe.DisplayAwake;
     }
 
     public string Name => probe.Name;
     public bool CanWatchDisplay => lastAwake.HasValue;
     public event Action<bool>? ScreenChanged;
 
-    public Metrics Sample()
+    public void NetworkChanged() => Interlocked.Exchange(ref networkChanged, 1);
+
+    public void Reset()
     {
-        var awake = probe.DisplayAwake;
+        lastAwake = null;
+        lastSampleTime = 0;
+        macAdapters = null;
+    }
+
+    public Metrics Sample(bool online)
+    {
+        var awake = online ? probe.DisplayAwake : null;
         var previousAwake = lastAwake;
         lastAwake = awake;
         if (awake.HasValue && previousAwake.HasValue && awake != previousAwake)
             ScreenChanged?.Invoke(awake.Value);
 
         var counters = probe.ReadCounters();
-        ReadNetwork();
+        if (online) ReadNetwork();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var timestamp = Stopwatch.GetTimestamp();
         // Sleep can suspend the monotonic clock. The wire protocol expires a source after 5s.
         var elapsed = Stopwatch.GetElapsedTime(lastTimestamp, timestamp).TotalSeconds;
         double? cpu = null;
         long? down = null, up = null;
-        if (now - lastSampleTime is > 0 and <= 5_000 && elapsed > 0)
+        if (now > lastSampleTime && now - lastSampleTime <= (online ? 5_000 : 10_000) && elapsed > 0)
         {
             if (counters.Busy >= last.Busy && counters.Idle >= last.Idle)
             {
@@ -61,25 +72,38 @@ internal sealed class PlatformMonitor : IDisposable
                 var total = busy + (counters.Idle - last.Idle);
                 if (total > 0) cpu = 100d * busy / total;
             }
-            (down, up) = Rates(elapsed);
+            if (online) (down, up) = Rates(elapsed);
         }
 
         last = counters;
         lastSampleTime = now;
         lastTimestamp = timestamp;
-        (previous, current) = (current, previous);
+        if (online) (previous, current) = (current, previous);
         return new Metrics(now, cpu, counters.UsedBytes, counters.TotalBytes, down, up);
     }
 
     private void ReadNetwork()
     {
         current.Clear();
-        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        // On macOS enumeration resolves properties for every interface. Only reuse
+        // the interface list: GetIPStatistics reads fresh counters by name each time.
+        // Link state can change without an IP address notification.
+        var adapters = macAdapters;
+        macAdapters = null;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (Interlocked.Exchange(ref networkChanged, 0) != 0 || adapters == null ||
+            now - enumeratedAt is < 0 or >= 5_000)
+        {
+            adapters = NetworkInterface.GetAllNetworkInterfaces();
+            enumeratedAt = now;
+        }
+        foreach (var adapter in adapters)
         {
             if (!IsTrafficSource(adapter)) continue;
             var stats = adapter.GetIPStatistics();
             current.Add(adapter.Id, new Bytes(stats.BytesReceived, stats.BytesSent));
         }
+        if (OperatingSystem.IsMacOS()) macAdapters = adapters;
     }
 
     private static bool IsTrafficSource(NetworkInterface adapter)

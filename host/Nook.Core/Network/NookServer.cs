@@ -17,7 +17,12 @@ internal sealed class NookServer : IAsyncDisposable
 {
     private readonly ServerIdentity identity;
     private readonly WebApplication app;
-    private readonly byte[] greeting;
+    private readonly Func<string> readName;
+    private string? publishedName;
+    private string? greetingName;
+    private byte[]? greeting;
+    private long sequence;
+    private TaskCompletionSource audienceChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly byte[] Revoked = JsonSerializer.SerializeToUtf8Bytes(new Message("revoked"), Protocol.Default.Message);
     private readonly Lock gate = new();
     private readonly HashSet<Peer> peers = [];
@@ -42,11 +47,10 @@ internal sealed class NookServer : IAsyncDisposable
         }
     }
 
-    public NookServer(string directory, string name)
+    public NookServer(string directory, Func<string> readName)
     {
         identity = new ServerIdentity(directory);
-        var hello = new Hello(HostId, name);
-        greeting = JsonSerializer.SerializeToUtf8Bytes(hello, Protocol.Default.Hello);
+        this.readName = readName;
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             // The default configuration watcher must never scan the application bundle
@@ -76,7 +80,7 @@ internal sealed class NookServer : IAsyncDisposable
         lock (gate)
         {
             var (peer, pending) = FindPending(code);
-            peer.Activate(identity.Pair(pending.Hash, pending.Request.Model));
+            Activate(peer, identity.Pair(pending.Hash, pending.Request.Model));
             peer.Queue(JsonSerializer.SerializeToUtf8Bytes(new Message("paired"), Protocol.Default.Message));
         }
     });
@@ -121,22 +125,72 @@ internal sealed class NookServer : IAsyncDisposable
         }
     }
 
-    public void Publish(Metrics sample, AiSummary? ai)
+    public (bool Online, Task Changed) Audience()
     {
-        var frame = new Snapshot(sample.At, sample.Cpu, sample.MemoryUsed, sample.MemoryTotal,
-            sample.Down, sample.Up, ai);
-        Broadcast(JsonSerializer.SerializeToUtf8Bytes(frame, Protocol.Default.Snapshot));
+        lock (gate) return (peers.Any(p => p.Active), audienceChanged.Task);
     }
 
-    public void Screen(bool awake) =>
-        Broadcast(JsonSerializer.SerializeToUtf8Bytes(new Screen(awake), Protocol.Default.Screen));
+    private void Activate(Peer peer, string id)
+    {
+        if (!peers.Any(p => p.Active)) SignalAudienceChange();
+        peer.Activate(id);
+    }
 
-    private void Broadcast(byte[] frame)
+    private void SignalAudienceChange()
+    {
+        audienceChanged.SetResult();
+        audienceChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public void Publish(Task audience, Metrics sample, AiSummary? ai)
     {
         lock (gate)
         {
+            // The last channel may have gone away and a new one arrived during sampling.
+            if (audience.IsCompleted) return;
+            var name = readName();
+            bool renamed = name != publishedName;
+            publishedName = name;
+
+            byte[]? snapshot = null, update = null;
+            sequence++;
             foreach (var peer in peers)
-                if (peer.Active) peer.Queue(frame);
+            {
+                if (!peer.Active) continue;
+                if (!peer.Synchronized || renamed)
+                {
+                    snapshot ??= JsonSerializer.SerializeToUtf8Bytes(
+                        new Snapshot(sequence, name, sample, ai), Protocol.Default.Snapshot);
+                    peer.Queue(snapshot);
+                    peer.Synchronized = true;
+                }
+                else
+                {
+                    update ??= JsonSerializer.SerializeToUtf8Bytes(
+                        new SampleUpdate(sequence, sample.At, sample.Cpu, sample.MemoryUsed, sample.MemoryTotal,
+                            sample.Down, sample.Up), Protocol.Default.SampleUpdate);
+                    peer.Queue(update);
+                }
+            }
+        }
+    }
+
+    public void PublishSharing(AiSummary? ai) => Broadcast(() =>
+        JsonSerializer.SerializeToUtf8Bytes(new SharingUpdate(++sequence, ai), Protocol.Default.SharingUpdate));
+
+    public void PublishUsage(AiSummary previous, AiSummary current) => Broadcast(() =>
+        JsonSerializer.SerializeToUtf8Bytes(current.ChangesSince(previous, ++sequence), Protocol.Default.AiUpdate));
+
+    public void Screen(bool awake) => Broadcast(() =>
+        JsonSerializer.SerializeToUtf8Bytes(new Screen(awake), Protocol.Default.Screen));
+
+    private void Broadcast(Func<byte[]> encode)
+    {
+        lock (gate)
+        {
+            byte[]? frame = null;
+            foreach (var peer in peers)
+                if (peer.Synchronized) peer.Queue(frame ??= encode());
         }
     }
 
@@ -153,10 +207,18 @@ internal sealed class NookServer : IAsyncDisposable
             context.RequestAborted, app.Lifetime.ApplicationStopping);
         var address = context.Connection.RemoteIpAddress;
         using var peer = new Peer(socket, address != null && IPAddress.IsLoopback(address));
+        byte[] hello;
         lock (gate)
         {
             // An existing reverse port may belong to another process and survive USB pause.
             if (peer.Usb && !usbEnabled) return;
+            string name = readName();
+            if (greeting == null || name != greetingName)
+            {
+                greetingName = name;
+                greeting = JsonSerializer.SerializeToUtf8Bytes(new Hello(HostId, name), Protocol.Default.Hello);
+            }
+            hello = greeting;
             peers.Add(peer);
         }
         using var expiry = peer.Deadline.Token.Register(() =>
@@ -169,7 +231,7 @@ internal sealed class NookServer : IAsyncDisposable
 
         try
         {
-            await socket.SendAsync(greeting.AsMemory(), WebSocketMessageType.Text, true, lifetime.Token);
+            await socket.SendAsync(hello.AsMemory(), WebSocketMessageType.Text, true, lifetime.Token);
             var read = ReceiveAsync(peer, lifetime.Token);
             try
             {
@@ -217,7 +279,7 @@ internal sealed class NookServer : IAsyncDisposable
                         return;
                     }
                     identity.UpdateModel(grant, request.Model);
-                    peer.Activate(grant.Id);
+                    Activate(peer, grant.Id);
                 }
                 else
                 {
@@ -258,7 +320,9 @@ internal sealed class NookServer : IAsyncDisposable
 
     private void Disconnect(Peer peer, byte[]? final = null)
     {
-        if (peers.Remove(peer)) peer.Complete(final);
+        if (!peers.Remove(peer)) return;
+        if (peer.Active && !peers.Any(p => p.Active)) SignalAudienceChange();
+        peer.Complete(final);
     }
 
     public async ValueTask DisposeAsync()
@@ -279,12 +343,14 @@ internal sealed class NookServer : IAsyncDisposable
     private sealed class Peer(WebSocket socket, bool usb) : IDisposable
     {
         // One writer per socket. A blocked client must not accumulate snapshots or stall others.
-        private readonly Channel<byte[]> messages = Channel.CreateBounded<byte[]>(2);
+        // Allow paired + snapshot + scope reset + query result + a live display event.
+        private readonly Channel<byte[]> messages = Channel.CreateBounded<byte[]>(5);
         private volatile byte[]? final;
         public WebSocket Socket => socket;
         public bool Usb => usb;
         public string? DisplayId { get; private set; }
         public bool Active => DisplayId != null;
+        public bool Synchronized { get; set; }
         public PendingRequest? Pending { get; set; }
         public CancellationTokenSource Deadline { get; } = new(TimeSpan.FromMinutes(3));
 
