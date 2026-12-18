@@ -50,19 +50,27 @@ fun NookApp(
     onForget: (String) -> Unit,
 ) {
     val ids = state.hosts.map { it.id }
-    var page by rememberSaveable(ids) { mutableStateOf(Page.Dashboard) }
+    // Pairing and details belong to the current host. Settings survive even the last host leaving.
+    var hostPage by rememberSaveable(state.selectedId) { mutableStateOf(Page.Dashboard) }
+    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var editing by remember(state.selectedId) { mutableStateOf(false) }
     var boardPage by remember(state.selectedId) { mutableStateOf(IntOffset.Zero) }
     val visible = when {
         state.pairing != null -> Page.Pair
-        page != Page.Settings && ids.isEmpty() -> Page.Pair
-        else -> page
+        section != null -> Page.Settings
+        ids.isEmpty() -> Page.Pair
+        else -> hostPage
     }
     val close = {
         if (visible == Page.Pair) onCancelPairing()
-        page = Page.Dashboard
+        section = null
+        hostPage = Page.Dashboard
     }
-    val canClose = visible == Page.Settings || visible == Page.Details ||
+    val addHost = {
+        section = null
+        hostPage = Page.Pair
+    }
+    val canClose = visible == Page.Details ||
         (visible == Page.Pair && (ids.isNotEmpty() || state.pairing != null))
     BackHandler(canClose, close)
 
@@ -81,14 +89,16 @@ fun NookApp(
         state.error?.let { snackbar.showSnackbar(it) }
     }
     NookTheme(state.theme, previews = visible == Page.Settings) {
-        val background = if (visible == Page.Details) {
-            Modifier.background(LocalStyle.current.background.copy(alpha = 0.88f))
-        } else Modifier
+        val background = when (visible) {
+            Page.Settings -> Modifier.background(LocalStyle.current.background)
+            Page.Details -> Modifier.background(LocalStyle.current.background.copy(alpha = 0.88f))
+            else -> Modifier
+        }
         Box(background.fillMaxSize().displayCutoutPadding()) {
             if (editing) {
                 BoardScreen(
                     state, state.hosts.single { it.id == state.selectedId }, now, boardPage, { boardPage = it },
-                    onDetails = { page = Page.Details },
+                    onDetails = { hostPage = Page.Details },
                     onSelectAi = { onSelectAi(checkNotNull(state.selectedId), it) },
                     onFinish = { layout ->
                         if (layout != null) onLayout(layout)
@@ -96,15 +106,17 @@ fun NookApp(
                     },
                 )
             } else Column {
-                Header(
-                    state = state,
-                    page = visible,
-                    now = now,
-                    onSelect = onSelect,
-                    onSettings = { page = Page.Settings },
-                    onAdd = { page = Page.Pair },
-                    onClose = close,
-                )
+                if (visible != Page.Settings) {
+                    Header(
+                        state = state,
+                        page = visible,
+                        now = now,
+                        onSelect = onSelect,
+                        onSettings = { section = SettingsSection.Appearance },
+                        onAdd = addHost,
+                        onClose = close,
+                    )
+                }
                 when (visible) {
                     Page.Dashboard -> key(ids) {
                         HostPager(state.hosts, ids, ids.indexOf(state.selectedId), onSelect) { host ->
@@ -113,14 +125,19 @@ fun NookApp(
                             }) {
                                 BoardScreen(
                                     state, host, now, boardPage, { boardPage = it },
-                                    onDetails = { page = Page.Details },
+                                    onDetails = { hostPage = Page.Details },
                                     onSelectAi = { onSelectAi(host.id, it) },
                                 )
                             }
                         }
                     }
                     Page.Settings -> Settings(
-                        state, onTheme, onFollow, onForget,
+                        state, checkNotNull(section),
+                        onSection = { section = it },
+                        onClose = close,
+                        onTheme = onTheme,
+                        onFollow = onFollow,
+                        onForget = onForget,
                         onTemplate = {
                             boardPage = IntOffset.Zero
                             onLayout(BoardLayout(it))
@@ -130,7 +147,7 @@ fun NookApp(
                             close()
                             editing = true
                         },
-                        onAdd = { page = Page.Pair },
+                        onAdd = addHost,
                         onSelect = {
                             onSelect(it)
                             close()

@@ -162,7 +162,7 @@ internal fun NookAction(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val tint = when (style) {
+    val tint = if (!enabled) colors.onSurfaceVariant else when (style) {
         ActionStyle.Accent -> colors.primary
         ActionStyle.Primary -> colors.onPrimary
         ActionStyle.Quiet -> colors.onSurfaceVariant
@@ -186,7 +186,7 @@ internal fun NookAction(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (icon != null) Symbol(icon, 18.dp, color = tint)
-            Label(text, 15, weight = FontWeight.Medium, color = if (enabled) tint else colors.onSurfaceVariant)
+            Label(text, 15, weight = FontWeight.Medium, color = tint)
         }
     }
 }

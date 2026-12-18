@@ -41,10 +41,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // On Android 8.1 SystemUI can restore the navigation bar without resuming the Activity.
+        // Theme-level FLAG_FULLSCREEN prevents adjustResize from reporting IME changes.
+        hideSystemBars()
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            if (view.hasWindowFocus() && insets.isVisible(WindowInsetsCompat.Type.navigationBars())) {
-                hideSystemBars()
+            if (insets.isVisible(WindowInsetsCompat.Type.navigationBars())) {
+                // Android 8.1 updates visible insets after dispatching this callback.
+                view.post {
+                    val current = ViewCompat.getRootWindowInsets(view) ?: return@post
+                    if (view.hasWindowFocus() && !current.isVisible(WindowInsetsCompat.Type.ime())) {
+                        hideSystemBars()
+                    }
+                }
             }
             insets
         }

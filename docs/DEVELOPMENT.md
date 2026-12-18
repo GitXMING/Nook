@@ -21,7 +21,9 @@ flowchart TD
 
 **Android 看板更新**　[订阅面板与全屏用量明细](../.agents/notes/proposed/android-widgets.md#验收记录)已安装到平板与小米 14，两屏连接 Mac mini。已核对[双屏三通道](../.agents/notes/proposed/multi-display.md#双屏实机补验)、独立选择订阅、模板和主题、分项显示与逻辑切换。手机使用 Wi-Fi，未计为第二条 USB。两屏已覆盖安装[统一控件版本](../.agents/notes/proposed/android-widgets.md#2026-12-16--android-控件与主题)，模板、组件及弹窗选择使用同一套主题样式。
 
-**下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补双 USB 实际拔插、联动和跨平台，再逐项补齐前四项提案。五份记录均留在 proposed。
+**下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补双 USB 实际拔插、联动和跨平台，再逐项补齐前四项提案。上述五份记录均留在 proposed。
+
+**Android 设置 · 2026-12-18**　[分栏设置与本机充电管理](../.agents/notes/proposed/android-charging.md)第一阶段已实现分栏设置，迁移外观、看板布局、电脑管理和屏幕联动。[独立验收部分通过](../.agents/notes/proposed/android-charging.md#第一阶段实施记录)，未发现阻塞问题。Android 8.1 平板已复验常规布局，并通过调整密度验证紧凑双栏和单栏返回。小米 14 实机已验证紧凑双栏、挖孔避让和手势返回。长内容滚动、主机增删与授权变化等仍待补验。第二阶段的 Root 充电上下限控制尚未排期或实施。两台设备的[独立实验](../.agents/notes/proposed/android-charging.md#实机验证记录)与[正式应用验收](../.agents/notes/proposed/android-charging.md#验收依据)分开记录。日常看板仍无需 Root，协议 v4 不变。
 
 下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
 

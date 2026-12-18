@@ -107,7 +107,7 @@ internal fun Header(
                     Connection(active, compact, width < 520.dp)
                 }
             } else {
-                Label(if (page == Page.Settings) "设置" else "添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
+                Label("添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
             }
             if (showClock) {
                 Label(remember(now) { clock(now) }, if (compact) 18 else 21, weight = FontWeight.Bold)
