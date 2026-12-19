@@ -1,6 +1,9 @@
 package com.yakun.nook.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -12,7 +15,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
@@ -35,15 +42,21 @@ import com.yakun.nook.BoardLayout
 import com.yakun.nook.ChargeAction
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
+import com.yakun.nook.ProtectionChange
 import com.yakun.nook.RootManager
+import com.yakun.nook.ScreenProtection
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 internal enum class Page { Dashboard, Settings, Pair, Details }
 
+internal val LocalPixelShift = compositionLocalOf { 0 }
+
 @Composable
-fun NookApp(
+internal fun NookApp(
     state: DashboardState,
+    protection: ScreenProtection,
+    onProtection: (ProtectionChange) -> Unit,
     onSelect: (String) -> Unit,
     onSelectAi: (String, AiChoice) -> Unit,
     onLayout: (BoardLayout) -> Unit,
@@ -79,6 +92,13 @@ fun NookApp(
         section != null -> Page.Settings
         ids.isEmpty() -> Page.Pair
         else -> hostPage
+    }
+    val boardVisible = visible == Page.Dashboard && !editing
+    if (boardVisible) {
+        DisposableEffect(protection, state.protection) {
+            protection.board = state.protection
+            onDispose { protection.board = null }
+        }
     }
     val close = {
         if (visible == Page.Pair) onCancelPairing()
@@ -138,15 +158,17 @@ fun NookApp(
                 }
                 when (visible) {
                     Page.Dashboard -> key(ids) {
-                        HostPager(state.hosts, ids, ids.indexOf(state.selectedId), onSelect) { host ->
-                            Box(Modifier.fillMaxSize().pointerInput(host.id) {
-                                detectTapGestures(onLongPress = { editing = true })
-                            }) {
-                                BoardScreen(
-                                    state, host, now, boardPage, { boardPage = it },
-                                    onDetails = { hostPage = Page.Details },
-                                    onSelectAi = { onSelectAi(host.id, it) },
-                                )
+                        CompositionLocalProvider(LocalPixelShift provides protection.step) {
+                            HostPager(state.hosts, ids, ids.indexOf(state.selectedId), onSelect, protection) { host ->
+                                Box(Modifier.fillMaxSize().pointerInput(host.id) {
+                                    detectTapGestures(onLongPress = { editing = true })
+                                }) {
+                                    BoardScreen(
+                                        state, host, now, boardPage, { boardPage = it },
+                                        onDetails = { hostPage = Page.Details },
+                                        onSelectAi = { onSelectAi(host.id, it) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -156,6 +178,7 @@ fun NookApp(
                             onSection = { section = it },
                             onClose = close,
                             onTheme = onTheme,
+                            onProtection = onProtection,
                             onFollow = onFollow,
                             notificationsVisible = notificationsVisible,
                             onCharge = onCharge,
@@ -185,6 +208,11 @@ fun NookApp(
                 NookNotice(data.visuals.message, data::dismiss)
             }
         }
+        if (boardVisible && protection.shade > 0f) {
+            val opacity = remember { Animatable(0f) }
+            LaunchedEffect(opacity) { opacity.animateTo(protection.shade, tween(1_000)) }
+            Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black, alpha = opacity.value) }
+        }
     }
 }
 
@@ -194,6 +222,7 @@ private fun HostPager(
     ids: List<String>,
     selected: Int,
     onSelect: (String) -> Unit,
+    protection: ScreenProtection,
     content: @Composable (Host) -> Unit,
 ) {
     val count = ids.size
@@ -202,6 +231,12 @@ private fun HostPager(
         return
     }
     val pager = rememberPagerState(initialPage = selected, pageCount = { count })
+    if (pager.isScrollInProgress) {
+        DisposableEffect(protection) {
+            protection.scrolling = true
+            onDispose { protection.scrolling = false }
+        }
+    }
     val pageKey = remember(ids) { ids::get }
     LaunchedEffect(pager, selected) {
         if (pager.settledPage != selected) pager.scrollToPage(selected)

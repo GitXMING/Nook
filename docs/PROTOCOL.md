@@ -67,9 +67,10 @@ sequenceDiagram
 
 ### 本机存储与升级
 
-Android 在 [PairingStore](../android/app/src/main/java/com/yakun/nook/connection/PairingStore.kt) 中加密保存主机 `id`、`name` 和 `token`，密钥由 Android Keystore 保护。电脑保留 `identity.pfx` 中的证书身份，授权列表只读写 `displays.json`，每条含 `id`、令牌摘要 `hash`、`model` 和可空的 `alias`。禁止将令牌、配对码或私钥写入日志。
+- Android 的 [PairingStore](../android/app/src/main/java/com/yakun/nook/connection/PairingStore.kt) 只加密保存主机 `id`、`name` 和 `token`，不读写电脑型号。密钥由 Android Keystore 保护。
+- 电脑在 `identity.pfx` 中保存证书身份，授权列表只读写 `displays.json`。每条授权含设备编号 `id`、令牌摘要 `hash`、Android 显示设备型号 `model` 和可空的别名 `alias`。
 
-两端一起升级。保留主机证书、授权列表和 Android 加密记录即可沿用配对。配对记录不再读写机型，显示内容由当前主机的快照决定。
+两端一起升级。保留主机证书、授权列表和 Android 加密记录即可沿用配对。显示内容由当前主机的快照决定。禁止将令牌、配对码或私钥写入日志。
 
 ## 快照口径
 

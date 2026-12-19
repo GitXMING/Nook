@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yakun.nook.connection.HostConnections
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
             val theme = saved[selectedTheme] ?: "midnight"
             check(theme == "midnight" || theme == "twilight") { "Unknown Nook theme" }
             val layout = saved[boardLayout]?.let { BoardLayout.decode(it) } ?: BoardLayout()
+            val protection = saved.protectionSettings()
             ChargeControlService.load(saved)
             resumeCharging()
             combine(connections.state, dashboardBattery(), ChargeControlService.state) { network, battery, charge ->
@@ -82,6 +84,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                     aiChoices = if (removed.isEmpty()) choices else choices - removed.toSet(),
                     theme = previous?.theme ?: theme,
                     layout = previous?.layout ?: layout,
+                    protection = previous?.protection ?: protection,
                     follow = follow
                 )
                 if (host != null && host.id != selected) saveSelection(host.id)
@@ -140,6 +143,17 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
         val encoded = layout.encode()
         dashboard.value = checkNotNull(state.value).copy(layout = layout)
         viewModelScope.launch { preferences.edit { it[boardLayout] = encoded } }
+    }
+
+    fun changeProtection(change: ProtectionChange) {
+        viewModelScope.launch {
+            val protection = try {
+                preferences.edit { it.changeProtection(change) }.protectionSettings()
+            } catch (_: IOException) {
+                checkNotNull(state.value).protection.copy(saveFailed = true)
+            }
+            dashboard.value = checkNotNull(state.value).copy(protection = protection)
+        }
     }
 
     fun setScreenPermission(enabled: Boolean) {

@@ -60,6 +60,8 @@ import com.yakun.nook.ChargeAction
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
 import com.yakun.nook.Pairing
+import com.yakun.nook.ProtectionChange
+import com.yakun.nook.ProtectionSettings
 import com.yakun.nook.R
 import com.yakun.nook.RootManager
 
@@ -70,6 +72,7 @@ internal fun Settings(
     onSection: (SettingsSection) -> Unit,
     onClose: () -> Unit,
     onTheme: (String) -> Unit,
+    onProtection: (ProtectionChange) -> Unit,
     onFollow: (Boolean) -> Unit,
     notificationsVisible: Boolean,
     onCharge: (ChargeAction) -> Unit,
@@ -126,6 +129,7 @@ internal fun Settings(
                         when (section) {
                             SettingsSection.Appearance -> AppearanceSettings(state.theme, compact, previewHeight, onTheme)
                             SettingsSection.Layout -> LayoutSelection(state.layout.template, state.hosts.isNotEmpty(), onTemplate, onEdit)
+                            SettingsSection.Protection -> ScreenProtectionSettings(state.protection, onProtection)
                             SettingsSection.Computers -> {
                                 state.hosts.forEach { host ->
                                     key(host.id) { ComputerRow(host, host.id == state.selectedId, onSelect, onForget) }
@@ -186,6 +190,48 @@ private fun ComputerRow(host: Host, selected: Boolean, onSelect: (String) -> Uni
             Text(host.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("此设备会删除这台电脑的配对信息，再次连接需要重新配对。", color = colors.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun ScreenProtectionSettings(settings: ProtectionSettings, onChange: (ProtectionChange) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    if (settings.saveFailed) {
+        Text("屏幕保护设置保存失败，仍使用上次的设置。", fontSize = 15.sp, color = colors.error)
+    }
+    SettingToggle("像素偏移", "每 30 秒将大号读数横移 1 个像素，空间不足时保持原位。", settings.pixelShiftEnabled) {
+        onChange(ProtectionChange.PixelShift(it))
+    }
+    if (settings.invalidPixelShift) {
+        Text("像素偏移开关记录无效，已停用。可重新开启。", fontSize = 15.sp, color = colors.error)
+    }
+    HorizontalDivider(color = colors.outline)
+    SettingToggle("闲时调暗", "一段时间没有操作就调暗看板，触摸即恢复。", settings.idleDimEnabled) {
+        onChange(ProtectionChange.IdleDim(it))
+    }
+    if (settings.invalidIdleDim) {
+        Text("闲时调暗设置无效，已停用。重新开启将使用下方数值。", fontSize = 15.sp, color = colors.error)
+    }
+    HorizontalDivider(color = colors.outline)
+    SettingRow("等待时间", "从最后一次操作结束时开始计时。") {
+        val minutes = settings.idleDimMinutes
+        if (settings.idleDimEnabled) {
+            Picker(
+                ProtectionSettings.minuteOptions, minutes, Modifier.width(96.dp * scale),
+                label = { "$it 分钟" }, icon = R.drawable.ic_clock, titleSize = 17,
+            ) { if (it != minutes) onChange(ProtectionChange.Minutes(it)) }
+        } else Label("$minutes 分钟", 17, color = colors.onSurfaceVariant)
+    }
+    HorizontalDivider(color = colors.outline)
+    SettingRow("调暗比例", "比例越高，看板越暗。") {
+        val percent = settings.idleDimPercent
+        if (settings.idleDimEnabled) {
+            Picker(
+                ProtectionSettings.percentOptions, percent, Modifier.width(72.dp * scale),
+                label = { "$it%" }, icon = R.drawable.ic_moon, titleSize = 17,
+            ) { if (it != percent) onChange(ProtectionChange.Percent(it)) }
+        } else Label("$percent%", 17, color = colors.onSurfaceVariant)
     }
 }
 

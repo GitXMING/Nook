@@ -86,7 +86,7 @@ internal fun TileContent(
                 when {
                     tile.kind == TileKind.Clock -> {
                         Label("本机时间", 15, weight = FontWeight.Bold)
-                        Label(clock(now), size, weight = FontWeight.Bold)
+                        Label(clock(now), size, Modifier.pixelShift(), FontWeight.Bold)
                     }
                     tile.kind == TileKind.Battery -> {
                         val status = state.batteryIndicator.label
@@ -96,7 +96,9 @@ internal fun TileContent(
                             else -> "本机电量 · $status"
                         }
                         Label(title, 15, weight = FontWeight.Bold)
-                        Label(state.batteryPercent?.let { "$it%" } ?: "—", size, weight = FontWeight.Bold)
+                        val percent = state.batteryPercent
+                        if (percent == null) Label("—", size, weight = FontWeight.Bold)
+                        else Label("$percent%", size, Modifier.pixelShift(), FontWeight.Bold)
                     }
                     ai == null -> {
                         Label(tile.kind.title, 15, weight = FontWeight.Bold)
@@ -173,7 +175,7 @@ private fun UsageTile(tile: Tile, ai: AiSummary, now: Long, height: Dp, wide: Bo
         wide && usage.calls < 1_000_000_000_000L -> String.format(Locale.US, "%,d", usage.calls)
         else -> compactCount(usage.calls)
     }
-    Label(value, if (value.length > 10 || (!wide && value.length > 7)) 26 else 32, weight = FontWeight.Bold)
+    Label(value, if (value.length > 10 || (!wide && value.length > 7)) 26 else 32, Modifier.pixelShift(), FontWeight.Bold)
     if (height >= 95.dp && ai.checkedAt != null) {
         Label(updateLabel(ai.checkedAt, now), 14, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

@@ -58,6 +58,8 @@ internal enum class SettingsSection(
 ) {
     Appearance("外观", R.drawable.ic_sun, "选择看板和设置页使用的主题。", "主题 " + themes.joinToString { it.name }),
     Layout("看板布局", R.drawable.ic_overview, "切换电脑时，保留本机的看板布局。", "看板模板 自定义布局 编辑布局 " + BoardTemplate.entries.joinToString { it.title }),
+    Protection("屏幕保护", R.drawable.ic_moon, "长时间显示看板时，减少高亮内容停留在同一位置的时间。",
+        "像素偏移 闲时调暗 等待时间 调暗比例 防烧屏 亮度 遮罩"),
     Computers("电脑管理", R.drawable.ic_monitor, "管理与这台设备配对的电脑。", "配对 添加电脑 移除"),
     Screen("屏幕联动", R.drawable.ic_screen_link, "跟随当前选中的电脑亮屏和息屏。", "当前电脑 跟随选中的电脑亮灭屏 系统锁屏权限"),
     Charging("充电管理", R.drawable.ic_charging, "充电设置只对本机生效，切换电脑时保持不变。",
@@ -111,7 +113,7 @@ internal fun SettingsNavigation(
             }
             matches.groupBy {
                 when (it) {
-                    SettingsSection.Appearance, SettingsSection.Layout -> "看板"
+                    SettingsSection.Appearance, SettingsSection.Layout, SettingsSection.Protection -> "看板"
                     SettingsSection.Computers, SettingsSection.Screen, SettingsSection.Charging -> "连接与设备"
                 }
             }.entries.forEachIndexed { index, (group, sections) ->

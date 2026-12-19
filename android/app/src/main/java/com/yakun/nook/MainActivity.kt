@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ private const val ROOT_MANAGER_RETURN = "root_manager_return"
 
 class MainActivity : ComponentActivity() {
     private val dashboard by viewModels<DashboardViewModel>()
+    private val protection by lazy { ScreenProtection(this) }
 
     private var chargeSettingsRequestId by mutableIntStateOf(0)
     private var notificationsVisible by mutableStateOf(false)
@@ -49,10 +51,11 @@ class MainActivity : ComponentActivity() {
     private val policies by lazy { requireNotNull(getSystemService(DevicePolicyManager::class.java)) }
     private val screenAdmin by lazy { ComponentName(this, ScreenAdmin::class.java) }
     private var wakeRequested = false
-    private val screenOn = object : BroadcastReceiver() {
+    private val screenChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             // A manual wake can stop at the keyguard without resuming this activity.
-            dashboard.clearLinkedSleep()
+            if (intent.action == Intent.ACTION_SCREEN_ON) dashboard.clearLinkedSleep()
+            protection.updateWindow()
         }
     }
 
@@ -79,13 +82,17 @@ class MainActivity : ComponentActivity() {
         }
         // The Activity stays alive when the display sleeps. Only live, selected-host events
         // may wake it. Never interpret an exported launcher intent as a wake request.
-        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        registerReceiver(screenChanges, IntentFilter(Intent.ACTION_SCREEN_ON).apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+        })
         lifecycleScope.launch { dashboard.screenEvents.collect(::applyScreenEvent) }
         setContent {
             val state by dashboard.state.collectAsStateWithLifecycle()
             state?.let {
                 NookApp(
                     state = it,
+                    protection = protection,
+                    onProtection = dashboard::changeProtection,
                     onSelect = dashboard::select,
                     onSelectAi = dashboard::selectAi,
                     onLayout = dashboard::saveLayout,
@@ -117,6 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        protection.resumed = true
         notificationsVisible = ChargeControlService.notificationsVisible(this)
         dashboard.setScreenPermission(policies.isAdminActive(screenAdmin))
         // Managers can open in a separate task and do not return a permission result.
@@ -131,7 +139,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        protection.updateWindow()
         if (hasFocus) hideSystemBars()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> protection.onInput(touching = true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> protection.onInput(touching = false)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        // Android calls this before dispatching key presses and mouse events.
+        protection.onInput()
+        super.onUserInteraction()
     }
 
     private fun hideSystemBars() {
@@ -142,6 +165,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        protection.resumed = false
         dashboard.setForeground(false)
         setTurnScreenOn(false)
         super.onPause()
@@ -154,7 +178,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(screenOn)
+        unregisterReceiver(screenChanges)
         super.onDestroy()
     }
 

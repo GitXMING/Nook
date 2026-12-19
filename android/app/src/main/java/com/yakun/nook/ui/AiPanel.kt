@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -144,9 +147,9 @@ private fun Subscription(
                     if (window == null) {
                         Label(quotaStatus(windows), 14)
                     } else {
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(Modifier.width(IntrinsicSize.Max), horizontalAlignment = Alignment.End) {
                             Label(window.name, 13, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Label("剩余 ${percentage(window.remaining)}", 16, weight = FontWeight.Bold)
+                            Label("剩余 ${percentage(window.remaining)}", 16, Modifier.pixelShift(fromEnd = true), FontWeight.Bold)
                         }
                     }
                 } else if (windows != null && windows.size > capacity) {
@@ -186,6 +189,7 @@ private fun MainWindow(window: QuotaWindow, large: Boolean) {
     Label(
         percentage(window.remaining),
         if (!large) 51 else if (style.showGuides) 87 else 63,
+        Modifier.pixelShift(),
         color = style.quotaText,
         weight = FontWeight.Bold,
     )
@@ -197,11 +201,25 @@ private fun MainWindow(window: QuotaWindow, large: Boolean) {
 
 @Composable
 internal fun CompactWindow(window: QuotaWindow, showReset: Boolean) {
+    val offset = rememberPixelShift()
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(window.name, 16, Modifier.weight(1f), FontWeight.Medium)
-            Label("剩余", 14, Modifier.padding(end = 6.dp))
-            Label(percentage(window.remaining), 26, weight = FontWeight.Bold)
+        Layout(content = {
+            Label(window.name, 16, weight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label("剩余", 14, Modifier.padding(end = 6.dp))
+                Label(percentage(window.remaining), 26, weight = FontWeight.Bold)
+            }
+        }) { (title, reading), constraints ->
+            // 先给右侧整组读数留足宽度，再从标题与读数之间的空白向左移动。
+            val group = reading.measure(constraints)
+            val end = constraints.maxWidth - group.width
+            val name = title.measure(constraints.copy(maxWidth = end))
+            val height = maxOf(group.height, name.height)
+            layout(constraints.maxWidth, height) {
+                name.placeRelative(0, (height - name.height) / 2)
+                val shift = offset(end - name.width - 6.dp.roundToPx())
+                group.placeRelative(end - shift, (height - group.height) / 2)
+            }
         }
         QuotaBar(window.remaining, 8)
         if (showReset && window.resetsAt != null) {
@@ -266,7 +284,7 @@ internal fun Today(today: Usage, width: Dp, height: Dp) {
             Label("今日总用量", if (spacious) 21 else 16, Modifier.weight(1f), FontWeight.Bold)
             Label("${compactCount(today.calls)} 次调用", if (spacious) 16 else 14, color = secondary)
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.pixelShift()) {
             val size = if (spacious) 40 else 29
             Label(total, if (total.length > 9) size - 8 else size, Modifier.alignByBaseline(), FontWeight.Bold)
             Label("Token", if (spacious) 18 else 14, Modifier.alignByBaseline().padding(start = 8.dp), color = secondary)
