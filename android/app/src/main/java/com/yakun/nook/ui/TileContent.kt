@@ -89,10 +89,11 @@ internal fun TileContent(
                         Label(clock(now), size, weight = FontWeight.Bold)
                     }
                     tile.kind == TileKind.Battery -> {
+                        val status = state.batteryIndicator.label
                         val title = when {
-                            state.charging -> "本机电量 · 充电中"
-                            state.plugged -> "本机电量 · 已接电源"
-                            else -> "本机电量"
+                            status.isEmpty() -> "本机电量"
+                            width < 180.dp -> status
+                            else -> "本机电量 · $status"
                         }
                         Label(title, 15, weight = FontWeight.Bold)
                         Label(state.batteryPercent?.let { "$it%" } ?: "—", size, weight = FontWeight.Bold)

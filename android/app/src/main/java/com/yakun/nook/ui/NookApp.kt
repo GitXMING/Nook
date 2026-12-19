@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,14 +25,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.yakun.nook.AiChoice
 import com.yakun.nook.BoardLayout
+import com.yakun.nook.ChargeAction
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
+import com.yakun.nook.RootManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -45,6 +49,10 @@ fun NookApp(
     onLayout: (BoardLayout) -> Unit,
     onTheme: (String) -> Unit,
     onFollow: (Boolean) -> Unit,
+    chargeSettingsRequestId: Int,
+    notificationsVisible: Boolean,
+    onCharge: (ChargeAction) -> Unit,
+    onOpenManager: (RootManager) -> Boolean,
     onPair: (String) -> Unit,
     onCancelPairing: () -> Unit,
     onForget: (String) -> Unit,
@@ -55,6 +63,17 @@ fun NookApp(
     var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var editing by remember(state.selectedId) { mutableStateOf(false) }
     var boardPage by remember(state.selectedId) { mutableStateOf(IntOffset.Zero) }
+    var handledChargeSettingsRequestId by rememberSaveable { mutableIntStateOf(0) }
+    // Defer notification taps until the draft or pairing is finished. Reopening settings
+    // starts a fresh visit, closing any previous search, menu or confirmation dialog.
+    if (chargeSettingsRequestId != handledChargeSettingsRequestId && !editing && state.pairing == null) {
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(chargeSettingsRequestId) {
+            keyboard?.hide()
+            section = SettingsSection.Charging
+            handledChargeSettingsRequestId = chargeSettingsRequestId
+        }
+    }
     val visible = when {
         state.pairing != null -> Page.Pair
         section != null -> Page.Settings
@@ -131,28 +150,33 @@ fun NookApp(
                             }
                         }
                     }
-                    Page.Settings -> Settings(
-                        state, checkNotNull(section),
-                        onSection = { section = it },
-                        onClose = close,
-                        onTheme = onTheme,
-                        onFollow = onFollow,
-                        onForget = onForget,
-                        onTemplate = {
-                            boardPage = IntOffset.Zero
-                            onLayout(BoardLayout(it))
-                            close()
-                        },
-                        onEdit = {
-                            close()
-                            editing = true
-                        },
-                        onAdd = addHost,
-                        onSelect = {
-                            onSelect(it)
-                            close()
-                        },
-                    )
+                    Page.Settings -> key(handledChargeSettingsRequestId) {
+                        Settings(
+                            state, checkNotNull(section),
+                            onSection = { section = it },
+                            onClose = close,
+                            onTheme = onTheme,
+                            onFollow = onFollow,
+                            notificationsVisible = notificationsVisible,
+                            onCharge = onCharge,
+                            onOpenManager = onOpenManager,
+                            onForget = onForget,
+                            onTemplate = {
+                                boardPage = IntOffset.Zero
+                                onLayout(BoardLayout(it))
+                                close()
+                            },
+                            onEdit = {
+                                close()
+                                editing = true
+                            },
+                            onAdd = addHost,
+                            onSelect = {
+                                onSelect(it)
+                                close()
+                            },
+                        )
+                    }
                     Page.Details -> AiDetails(state.hosts.single { it.id == state.selectedId }, now)
                     Page.Pair -> PairingScreen(state.candidates, state.pairing, onPair, onCancelPairing)
                 }

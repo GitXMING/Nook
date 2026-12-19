@@ -23,7 +23,9 @@ flowchart TD
 
 **下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补双 USB 实际拔插、联动和跨平台，再逐项补齐前四项提案。上述五份记录均留在 proposed。
 
-**Android 设置 · 2026-12-18**　[分栏设置与本机充电管理](../.agents/notes/proposed/android-charging.md)第一阶段已实现分栏设置，迁移外观、看板布局、电脑管理和屏幕联动。[独立验收部分通过](../.agents/notes/proposed/android-charging.md#第一阶段实施记录)，未发现阻塞问题。Android 8.1 平板已复验常规布局，并通过调整密度验证紧凑双栏和单栏返回。小米 14 实机已验证紧凑双栏、挖孔避让和手势返回。长内容滚动、主机增删与授权变化等仍待补验。第二阶段的 Root 充电上下限控制尚未排期或实施。两台设备的[独立实验](../.agents/notes/proposed/android-charging.md#实机验证记录)与[正式应用验收](../.agents/notes/proposed/android-charging.md#验收依据)分开记录。日常看板仍无需 Root，协议 v4 不变。
+**Android 设置 · 2026-12-18**　[第一阶段分栏设置](../.agents/notes/proposed/android-charging.md#第一阶段实施记录)独立验收部分通过，未发现阻塞问题。Android 8.1 平板已复验常规布局，并通过调整密度验证紧凑双栏和单栏返回。小米 14 实机已验证紧凑双栏、挖孔避让和手势返回。长内容滚动、主机增删与授权变化等仍待补验。
+
+**本机充电管理 · 2026-12-19**　[第二阶段](../.agents/notes/proposed/android-charging.md#第二阶段实施记录)已接入独立 Root 授权、后台监控与停充守护，默认关闭。最新决定为设备重启后由用户打开 Nook，应用按上次开关和阈值自动接续，自动处理遗留限制和暂时的供电变化。关闭后保留授权与阈值。日常看板无需 Root，协议 v4 不变。[验收按版本和设备记录](../.agents/notes/proposed/android-charging.md#正式应用验收记录)。此前平板与小米 14 完成授权、停充、强停恢复及主动关闭短测。自动接续版通过 agy 静态复验。Android 8.1 平板 USB 短测已验证强停后重开自动接续、按最新电量和已保存阈值判断、主动关闭后重开保持关闭。小米 14 新版、整机重启、墙充 AC、完整周期、深睡和故障注入按 D4、D5 补验。未排定发布版本。
 
 下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
 
@@ -67,6 +69,7 @@ v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独�
 | 主机端生命周期 | [Agent](../host/Nook.Core/Agent.cs) 由 [桌面版](../host/Nook.Desktop/App.cs) 和 [命令行版](../host/Nook.Agent/Program.cs) 共用 | A1、A5、E1、E2 |
 | 桌面管理 | [AgentMenu](../host/Nook.Desktop/AgentMenu.cs) 管理托盘与窗口生命周期，[ManagementWindow](../host/Nook.Desktop/ManagementWindow.cs) 展示设备、数据源和设置，[DesktopSettings](../host/Nook.Desktop/DesktopSettings.cs) 管理启动显示偏好 | E1、E2 |
 | Android 显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |
+| 本机充电管理 | [ChargeControlService](../android/app/src/main/java/com/yakun/nook/ChargeControlService.kt) 负责阈值判断、状态和持久化，[ChargeDevice](../android/app/src/main/java/com/yakun/nook/ChargeDevice.kt) 识别适配，[ChargeGuard](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt) 执行单次停充和恢复 | D4、D5 |
 | 看板布局 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 负责模板展开、网格占用和布局校验，[BoardScreen](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 统一显示、编辑与分页。选择模板或确认实际改动时由 `DashboardViewModel.saveLayout` 写入本机 | B3–B5、C2 |
 
 ## 提交改动

@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yakun.nook.connection.HostConnections
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,9 +22,11 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-private val Context.dashboardPreferences by preferencesDataStore("dashboard")
+internal val Context.dashboardPreferences by preferencesDataStore("dashboard")
 private val selectedHost = stringPreferencesKey("selected_host")
 private val selectedTheme = stringPreferencesKey("theme")
 private val boardLayout = stringPreferencesKey("board_layout")
@@ -35,6 +38,7 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     private val dashboard = MutableStateFlow<DashboardState?>(null)
     private var follow = false
     private var foreground = false
+    private var returningFromRootManager = false
     private var sleepOwner: String? = null
     private var listening = false
     private var authoritySinceNanos = SystemClock.elapsedRealtimeNanos()
@@ -51,11 +55,14 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
             val theme = saved[selectedTheme] ?: "midnight"
             check(theme == "midnight" || theme == "twilight") { "Unknown Nook theme" }
             val layout = saved[boardLayout]?.let { BoardLayout.decode(it) } ?: BoardLayout()
-            combine(connections.state, app.batteryChanges()) { network, battery ->
+            ChargeControlService.load(saved)
+            resumeCharging()
+            combine(connections.state, dashboardBattery(), ChargeControlService.state) { network, battery, charge ->
                 network.copy(
                     batteryPercent = battery.percent,
                     plugged = battery.plugged,
-                    charging = battery.charging
+                    batteryStatus = battery.status,
+                    charge = charge
                 )
             }.collect { network ->
                 val previous = state.value
@@ -80,6 +87,15 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (host != null && host.id != selected) saveSelection(host.id)
             }
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun dashboardBattery() = ChargeControlService.battery.flatMapLatest { reading ->
+        if (reading == null) app.batteryChanges() else flowOf(reading)
+    }
+
+    fun changeCharge(action: ChargeAction) {
+        ChargeControlService.request(app, action)
     }
 
     // A change of screen authority takes effect before the asynchronous disk write.
@@ -133,9 +149,19 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
         clearLinkedSleep()
     }
 
-    fun setForeground(visible: Boolean) {
+    fun setForeground(visible: Boolean, fromRootManager: Boolean = false) {
         foreground = visible
-        if (visible) clearLinkedSleep() else updateListening()
+        if (visible) {
+            if (fromRootManager) returningFromRootManager = true
+            resumeCharging()
+            clearLinkedSleep()
+        } else updateListening()
+    }
+
+    private fun resumeCharging() {
+        if (!foreground || ChargeControlService.state.value.phase == ChargePhase.Unchecked) return
+        ChargeControlService.onVisible(app, returningFromRootManager)
+        returningFromRootManager = false
     }
 
     fun recordLinkedSleep(id: String) {
@@ -163,17 +189,21 @@ class DashboardViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 }
 
-private data class Battery(val percent: Int?, val plugged: Boolean, val charging: Boolean)
+private fun Intent.battery(): Battery {
+    val level = getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    val percent = if (scale > 0 && level in 0..scale) (level * 100L / scale).toInt() else null
+    val plugged = getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+    val status = getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    return Battery(percent, plugged, status)
+}
 
-private fun Context.batteryChanges() = callbackFlow {
+internal fun Context.currentBattery() = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.battery()
+
+internal fun Context.batteryChanges() = callbackFlow {
     val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-            val percent = if (scale > 0 && level in 0..scale) level * 100 / scale else null
-            val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-            trySend(Battery(percent, plugged, status == BatteryManager.BATTERY_STATUS_CHARGING))
+            trySend(intent.battery())
         }
     }
     registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

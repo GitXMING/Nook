@@ -1,19 +1,27 @@
 package com.yakun.nook
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -24,8 +32,19 @@ import com.yakun.nook.connection.ScreenEvent
 import com.yakun.nook.ui.NookApp
 import kotlinx.coroutines.launch
 
+private const val ROOT_MANAGER_RETURN = "root_manager_return"
+
 class MainActivity : ComponentActivity() {
     private val dashboard by viewModels<DashboardViewModel>()
+
+    private var chargeSettingsRequestId by mutableIntStateOf(0)
+    private var notificationsVisible by mutableStateOf(false)
+    private var returningFromRootManager = false
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // Denying notifications does not prevent local control or the required foreground service.
+        notificationsVisible = ChargeControlService.notificationsVisible(this)
+        dashboard.changeCharge(ChargeAction.Enable)
+    }
 
     private val policies by lazy { requireNotNull(getSystemService(DevicePolicyManager::class.java)) }
     private val screenAdmin by lazy { ComponentName(this, ScreenAdmin::class.java) }
@@ -39,6 +58,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        returningFromRootManager = savedInstanceState?.getBoolean(ROOT_MANAGER_RETURN) == true
+        chargeSettingsRequestId = savedInstanceState?.getInt(ChargeControlService.OPEN_SETTINGS)
+            ?: if (intent.action == ChargeControlService.OPEN_SETTINGS) 1 else 0
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Theme-level FLAG_FULLSCREEN prevents adjustResize from reporting IME changes.
@@ -69,6 +91,10 @@ class MainActivity : ComponentActivity() {
                     onLayout = dashboard::saveLayout,
                     onTheme = dashboard::changeTheme,
                     onFollow = ::changeScreenPermission,
+                    chargeSettingsRequestId = chargeSettingsRequestId,
+                    notificationsVisible = notificationsVisible,
+                    onCharge = ::changeCharge,
+                    onOpenManager = ::openRootManager,
                     onPair = dashboard.connections::pair,
                     onCancelPairing = dashboard.connections::cancelPairing,
                     onForget = dashboard.connections::forget
@@ -77,10 +103,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // This exported entry point accepts navigation only. Never read control arguments.
+        if (intent.action == ChargeControlService.OPEN_SETTINGS) chargeSettingsRequestId++
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(ChargeControlService.OPEN_SETTINGS, chargeSettingsRequestId)
+        outState.putBoolean(ROOT_MANAGER_RETURN, returningFromRootManager)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
+        notificationsVisible = ChargeControlService.notificationsVisible(this)
         dashboard.setScreenPermission(policies.isAdminActive(screenAdmin))
-        dashboard.setForeground(true)
+        // Managers can open in a separate task and do not return a permission result.
+        dashboard.setForeground(true, fromRootManager = returningFromRootManager)
+        returningFromRootManager = false
         if (wakeRequested) {
             wakeRequested = false
             val keyguard = requireNotNull(getSystemService(KeyguardManager::class.java))
@@ -132,6 +173,37 @@ class MainActivity : ComponentActivity() {
             policies.lockNow()
             dashboard.recordLinkedSleep(event.id)
         }
+    }
+
+    private fun changeCharge(action: ChargeAction) {
+        if (action == ChargeAction.Enable && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            dashboard.changeCharge(action)
+        }
+    }
+
+    private fun openRootManager(manager: RootManager): Boolean {
+        if (manager == RootManager.KernelSuNext) {
+            // Android can reject the manager's own shortcut from another app.
+            val shortcut = Intent("ACTION_SUPERUSER")
+                .setClassName(manager.packageName, "com.rifsxd.ksunext.ui.MainActivity")
+            if (launchManager(shortcut)) return true
+        }
+        val launcher = packageManager.getLaunchIntentForPackage(manager.packageName) ?: return false
+        return launchManager(launcher)
+    }
+
+    private fun launchManager(intent: Intent) = try {
+        startActivity(intent)
+        returningFromRootManager = true
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun changeScreenPermission(enable: Boolean) {

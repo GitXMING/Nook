@@ -56,10 +56,12 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.yakun.nook.BoardTemplate
 import com.yakun.nook.Candidate
+import com.yakun.nook.ChargeAction
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
 import com.yakun.nook.Pairing
 import com.yakun.nook.R
+import com.yakun.nook.RootManager
 
 @Composable
 internal fun Settings(
@@ -69,6 +71,9 @@ internal fun Settings(
     onClose: () -> Unit,
     onTheme: (String) -> Unit,
     onFollow: (Boolean) -> Unit,
+    notificationsVisible: Boolean,
+    onCharge: (ChargeAction) -> Unit,
+    onOpenManager: (RootManager) -> Boolean,
     onForget: (String) -> Unit,
     onTemplate: (BoardTemplate) -> Unit,
     onEdit: () -> Unit,
@@ -76,7 +81,7 @@ internal fun Settings(
     onSelect: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    var inDetail by rememberSaveable { mutableStateOf(false) }
+    var inDetail by rememberSaveable { mutableStateOf(section == SettingsSection.Charging) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val compact = maxHeight / scale < 390.dp || maxWidth / scale < 900.dp
@@ -129,6 +134,7 @@ internal fun Settings(
                                 NookAction("添加电脑", icon = R.drawable.ic_add, onClick = onAdd)
                             }
                             SettingsSection.Screen -> ScreenLinkSettings(state, onFollow)
+                            SettingsSection.Charging -> ChargingSettings(state, notificationsVisible, onCharge, onOpenManager)
                         }
                     }
                 }
@@ -186,25 +192,7 @@ private fun ComputerRow(host: Host, selected: Boolean, onSelect: (String) -> Uni
 @Composable
 private fun ScreenLinkSettings(state: DashboardState, onFollow: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .toggleable(state.follow, role = Role.Switch, onValueChange = onFollow)
-            .heightIn(min = 56.dp).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                "跟随选中的电脑亮灭屏", color = colors.onSurface,
-                fontSize = 18.sp, fontWeight = FontWeight.Bold, style = numberStyle,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "开启需授予系统锁屏权限，关闭会撤销权限",
-                fontSize = 15.sp, color = colors.onSurfaceVariant, style = numberStyle,
-            )
-        }
-        FollowSwitch(state.follow)
-    }
+    SettingToggle("跟随选中的电脑亮灭屏", "开启需授予系统锁屏权限，关闭会撤销权限", state.follow, onChange = onFollow)
     HorizontalDivider(color = colors.outline)
     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
         Label("当前电脑", 17, weight = FontWeight.Medium)
@@ -218,17 +206,50 @@ private fun ScreenLinkSettings(state: DashboardState, onFollow: (Boolean) -> Uni
 }
 
 @Composable
-private fun FollowSwitch(checked: Boolean) {
+internal fun SettingRow(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    control: @Composable () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val progress by animateFloatAsState(if (checked) 1f else 0f, label = "屏幕联动")
-    Canvas(Modifier.size(46.dp, 26.dp)) {
-        val radius = size.height / 2
-        val track = if (checked) colors.primary else colors.onSurface.copy(alpha = 0.22f)
-        drawRoundRect(track, cornerRadius = CornerRadius(radius))
-        drawCircle(
-            if (checked) colors.onPrimary else colors.onSurface,
-            radius - 3.dp.toPx(), Offset(radius + (size.width - size.height) * progress, radius),
-        )
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, color = colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = numberStyle)
+            Spacer(Modifier.height(6.dp))
+            Text(description, fontSize = 15.sp, color = colors.onSurfaceVariant, style = numberStyle)
+        }
+        control()
+    }
+}
+
+@Composable
+internal fun SettingToggle(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingRow(
+        title, description,
+        Modifier.clip(RoundedCornerShape(10.dp))
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val progress by animateFloatAsState(if (checked) 1f else 0f, label = title)
+        Canvas(Modifier.size(46.dp, 26.dp)) {
+            val radius = size.height / 2
+            val track = if (checked) colors.primary else colors.onSurface.copy(alpha = 0.22f)
+            drawRoundRect(track, cornerRadius = CornerRadius(radius))
+            drawCircle(
+                if (checked) colors.onPrimary else if (enabled) colors.onSurface else colors.onSurfaceVariant,
+                radius - 3.dp.toPx(), Offset(radius + (size.width - size.height) * progress, radius),
+            )
+        }
     }
 }
 

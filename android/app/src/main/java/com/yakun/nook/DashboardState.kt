@@ -1,5 +1,6 @@
 package com.yakun.nook
 
+import android.os.BatteryManager
 import kotlinx.coroutines.flow.StateFlow
 
 data class DashboardState(
@@ -11,11 +12,23 @@ data class DashboardState(
     val follow: Boolean = false,
     val batteryPercent: Int? = null,
     val plugged: Boolean = false,
-    val charging: Boolean = false,
+    val batteryStatus: Int = BatteryManager.BATTERY_STATUS_UNKNOWN,
+    val charge: ChargeState = ChargeState(),
     val candidates: List<Candidate> = emptyList(),
     val pairing: Pairing? = null,
     val error: String? = null
-)
+) {
+    val batteryIndicator: BatteryIndicator
+        get() = when {
+            charge.phase == ChargePhase.Failed || charge.offNotSaved -> BatteryIndicator.Error
+            charge.phase == ChargePhase.Restoring -> BatteryIndicator.Restoring
+            charge.phase == ChargePhase.Paused -> BatteryIndicator.Paused
+            batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING -> BatteryIndicator.Charging
+            batteryStatus == BatteryManager.BATTERY_STATUS_FULL -> BatteryIndicator.Full
+            plugged -> BatteryIndicator.Plugged
+            else -> BatteryIndicator.Battery
+        }
+}
 
 enum class Transport { USB, WIFI }
 
