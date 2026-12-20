@@ -28,18 +28,18 @@ flowchart LR
 - 每台电脑都可以从本机 Magpie 共享[订阅额度与今日用量](#订阅额度与今日用量)。默认关闭。电脑用户分别决定是否共享今日总量、服务商分项，以及哪些订阅的额度。
 - 每块屏幕只保存[一套布局](#模板与自定义布局)和一个主题。切换电脑只换数据，时钟、电量和充电状态始终来自 Android 本机。
 - [屏幕保护](#屏幕保护)默认开启像素偏移，可单独开启闲时调暗。两项都能在没有 Root 授权时使用。
-- [本机充电管理](#本机充电管理)默认关闭，仅在适配设备上经用户授予 Root 权限后控制充电上下限。普通看板无需 Root。主机端和网络协议没有充电控制、远程命令执行或无线调试入口。
+- [本机充电管理](#本机充电管理)默认关闭，需要 Root 权限和兼容的有线充电接口。普通看板无需 Root。主机端和网络协议没有充电控制、远程命令执行或无线调试入口。
 
 ## 运行环境
 
 显示端最低支持 Android 8.1（API 27），以 1280 × 800 横屏为布局基准。主机和连接要求见[运行条件](../README.md#运行条件)。
 
-[充电管理](#本机充电管理)和[手动亮度下的窗口调暗](#屏幕保护)各自检查下列设备和系统版本。充电还须通过[守护程序](../android/app/src/main/res/raw/charge_guard.sh)的平台、内核、厂商固件指纹和驱动状态检查。窗口调暗单独核对能否静默读取亮度。
+[充电管理](#本机充电管理)按[驱动接口](../.agents/notes/proposed/android-charging-compatibility.md#接口识别)判断兼容性，不按机型或固件筛选。下表只用于[手动亮度下的窗口调暗](#屏幕保护)，与充电授权和接口选择无关。
 
-| 设备与系统 | [充电管理](../android/app/src/main/java/com/yakun/nook/ChargeDevice.kt)的适配与供电条件 | [窗口调暗](../android/app/src/main/java/com/yakun/nook/WindowBrightness.kt)的静默读取条件 |
-| --- | --- | --- |
-| 联发科平板 · API 27，`phhgsi_arm64_a`，主板 `k55v1_64`，硬件 `mt6755`，版本 `190728` | `mt6755`、内核 `3.18.79`、T03S 厂商固件，USB 或 AC 在线 | `/sbin/su` 指向 `/sbin/magisk`，Magisk 守护进程版本为 `31.1:MAGISK:R` |
-| 小米 14 · API 36，`houji`，版本 `OS3.0.307.0.WNCCNXM` | `pineapple`、内核 `6.1.138-android14-11-g0c3d559bcd85-ab14529422`、对应小米固件，USB 在线 | KernelSU Next 管理器 `v3.4.2`，Nook 可执行虚拟 `/system/bin/su`，同名实体文件不存在 |
+| 设备与系统 | [窗口调暗](../android/app/src/main/java/com/yakun/nook/WindowBrightness.kt)的静默读取条件 |
+| --- | --- |
+| 联发科平板 · API 27，`phhgsi_arm64_a`，主板 `k55v1_64`，硬件 `mt6755`，版本 `190728` | `/sbin/su` 指向 `/sbin/magisk`，Magisk 守护进程版本为 `31.1:MAGISK:R` |
+| 小米 14 · API 36，`houji`，版本 `OS3.0.307.0.WNCCNXM` | KernelSU Next 管理器 `v3.4.2`，Nook 可执行虚拟 `/system/bin/su`，同名实体文件不存在 |
 
 ## 技术栈
 
@@ -49,7 +49,7 @@ flowchart LR
 | --- | --- | --- |
 | 平板 | Kotlin、Jetpack Compose、Material 3、`NookTheme`，`minSdk 27` | 单台直接渲染，多台用 [HorizontalPager](https://developer.android.com/develop/ui/compose/layouts/pager) 按主机翻页，用 [Canvas](https://developer.android.com/develop/ui/compose/graphics/draw/overview) 画短时曲线。通过系统窗口控制实现沉浸式全屏。 |
 | 状态与网络 | AndroidX ViewModel、Coroutines、StateFlow、OkHttp WebSocket | 按主机保存最新快照，指标、连接、额度独立更新。连接归应用管理，页面重建不重复连接。 |
-| Android 本地 | DataStore、Android Keystore | 保存布局、主题、屏幕保护设置、已配对主机、上次选择的主机及各主机的用量展示选择。配对密钥由 Keystore 保护。曲线只保留在内存。 |
+| Android 本地 | DataStore、Android Keystore | 保存布局、主题、屏幕保护设置、充电设置与恢复记录、已配对主机、上次选择的主机及各主机的用量展示选择。配对密钥由 Keystore 保护。曲线只保留在内存。 |
 | 主机核心 | .NET 11、C#、[Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)、Kestrel | `Nook.Core` 负责采样、Magpie、配对、传输和屏幕事件。`System.Text.Json` 源生成协议帧，外部摘要按所需字段读取。 |
 | 桌面入口 | Avalonia 12.2.1、[TrayIcon 和 NativeMenu](https://docs.avaloniaui.net/controls/navigation/trayicon) | `Nook.Desktop` 提供托盘状态、逐台管理、Magpie 共享和 USB 控制。无托盘的图形环境提供管理窗口。 |
 | 命令行入口 | `Nook.Agent`，不引用图形库 | 支持无桌面运行，当前系统用户可在本地查看状态、管理设备、调整共享范围和控制 USB 转发。两种入口共享身份和配置，同一用户一次运行一个主机端。 |
@@ -199,27 +199,33 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A["打开 Nook"] --> B{"上次开关开启或有待恢复记录？"}
-    B -->|否| O["保持关闭，充电服务不调用 Root"]
-    B -->|是| S["ChargeControlService 自动验证授权并核对本机状态"]
-    S -->|缺少权限| P["显示授权入口，用户授权后自动继续"]
-    P --> S
-    S -->|处理完遗留记录| C{"用户仍启用管理？"}
-    C -->|否| O
-    C -->|是| M["按最新电量、供电和充电状态监控"]
-    M -->|达到上限且正在充电| G["ChargeGuard 暂停充电"]
-    G -->|达到下限或读数失效| R["解除本次限制，回到监控"]
-    R --> M
-    G -->|应用失联| H["守护尝试解除本次限制，保留用户的开启选择"]
-    M -->|设置或通知关闭| O
-    G -->|设置或通知关闭| D["关闭管理，解除本次限制"]
-    D --> O
+    A["打开 Nook"] --> B{"有待恢复记录？"}
+    B -->|有| R["ChargeControlService 先处理原限制"]
+    R -->|未解决| F["保留告警，禁止新停充"]
+    R -->|已解除| C{"自动控制已开启？"}
+    B -->|无| C
+    C -->|否| O["保持关闭"]
+    C -->|是| V{"有已验证接口？"}
+    V -->|无| W["等待用户重新检查并继续验证"]
+    V -->|有| S["复核权限和原接口"]
+    S -->|失配| W
+    S -->|通过| M["按上下限监控"]
+    W -->|验证通过| M
+    M -->|有线充电达到上限| G["ChargeGuard 暂停充电"]
+    G -->|达到下限或读数失效| M1["解除本次限制"]
+    M1 -->|已解除| M
+    M1 -->|未解决| F
+    M -->|用户关闭| O
+    G -->|用户关闭| D["关闭管理，解除本次限制"]
+    D -->|已解除| O
+    D -->|未解决| F
 ```
 
-- **本机授权**　[充电管理](../android/app/src/main/java/com/yakun/nook/ui/ChargingSettings.kt)首行显示 Nook 自己的 Root 权限。首次申请时若需在管理器中授权，返回后自动核实。首次授权本身不打开管理，也不申请通知。关闭管理保留授权。只有历史记录时显示「上次已授权」，再次打开开关时验证实际权限。原本已开启但失去权限的设备在重新授权后自动继续。
-- **启动与关闭**　Nook 不随系统开机启动。用户打开应用时，[服务](../android/app/src/main/java/com/yakun/nook/ChargeControlService.kt)按持久化的开关和阈值接续管理。关闭且无遗留限制时，充电服务不调用 Root。若仍有本次应解除的限制，关闭后只处理恢复，不重新监控。只有用户主动关闭才保存为关，设置开关和通知关闭共用一条路径。
-- **上下限**　[ChargeLimits](../android/app/src/main/java/com/yakun/nook/ChargeState.kt)默认 40% 和 80%，开始范围 10%～85%，停止范围 20%～95%，步长 5 个百分点，至少相差 10 个百分点。首次打开管理或新进程接续时根据当前状态判断，处于区间内就保持系统控制。达到上限且正在充电时才暂停。暂停会消耗电池。此后回到看板或切换应用仍维持暂停，达到下限、读数失效或关闭时解除本次限制，是否实际充电由系统决定。
-- **供电与恢复**　停充前按[机型与固件](#运行环境)复核供电、电池健康、电量、充电和驱动状态。未接电或系统自行停充时等待。小米 14 暂停后可能报告 USB 离线，仍按下限判断。应用失联时，[独立守护](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt)尝试解除本次限制，深睡可能延迟恢复。两者同时终止时，下次打开 Nook 再核对归属，归属不明时不写驱动。请勿同时使用其他限充工具。
+- **授权与识别**　[设置](../android/app/src/main/java/com/yakun/nook/ui/ChargingSettings.kt)区分「上次已授权」与当前权限。首次申请或从管理器返回后，核实授权并只读识别接口，不打开管理或申请通知。一次只选一个接口，避让已有的系统限制。请勿同时使用其他限充工具。
+- **首次验证**　开关表示用户选择，实际进度见状态行。选定接口并告知方式后，用户主动开启或点「继续验证」才执行。待有线充电、健康和电量条件满足后，短暂停充并立即解除，读写分离接口随正常上下限周期验证。观察到实际停充和复充后才记为通过。失败不轮换试写。
+- **启动与关闭**　Nook 不随系统开机启动。开关关闭且无待恢复记录时，打开应用不会为充电管理调用 Root。已开启且通过验证的接口复核后接续管理。[旧版升级](../.agents/notes/proposed/android-charging-compatibility.md#升级与旧记录)或验证中断时保留开关和阈值，不自动发起首次验证。设置或通知随时可关闭管理，保留授权，关闭后只处理未解除的限制。
+- **上下限**　[ChargeLimits](../android/app/src/main/java/com/yakun/nook/ChargeState.kt)默认 40% 和 80%，开始范围 10%～85%，停止范围 20%～95%，步长 5 个百分点，至少相差 10 个百分点。正常管理仅在有线充电达到上限时暂停。暂停后即使 USB 显示离线，仍按下限判断。达到下限、读数失效或用户关闭时解除，是否立即复充由系统决定。
+- **失联恢复**　应用失联时，[独立守护](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt)尝试解除本次限制，深睡可能延迟恢复。两者同时终止时，下次打开 Nook 先核对原接口和停充凭据。归属不明时保留记录，不写驱动。
 - **通知与导航**　充电管理与屏幕联动各用自己的前台通知。Android 13 及以上仅在用户主动开启充电管理时按需[申请通知权限](https://developer.android.com/develop/ui/compose/notifications/notification-permission)，拒绝后仍可通过设置关闭。点通知正文直达充电管理，编辑布局或确认配对期间延后跳转。外部启动参数只影响导航，无法改变已有授权、开关或阈值。
 
 ### 订阅额度与今日用量

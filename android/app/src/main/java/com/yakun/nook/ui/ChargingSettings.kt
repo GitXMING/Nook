@@ -24,6 +24,7 @@ import com.yakun.nook.BatteryIndicator
 import com.yakun.nook.ChargeAction
 import com.yakun.nook.ChargeState
 import com.yakun.nook.DashboardState
+import com.yakun.nook.MTK_DRIVER
 import com.yakun.nook.R
 import com.yakun.nook.RootManager
 import com.yakun.nook.RootStatus
@@ -40,8 +41,14 @@ internal fun ChargingSettings(
     val limits = charge.limits
     RootPermission(charge, onOpenManager) { onCharge(ChargeAction.CheckRoot) }
     HorizontalDivider(color = colors.outline)
+    val description = when {
+        charge.candidateId == MTK_DRIVER -> "首次验证随正常充放电周期进行。"
+        charge.candidateId != null -> "首次验证会短暂停充，随后恢复充电。"
+        charge.verifiedDriverId != null -> "按电量控制充电，重开 Nook 时自动继续。"
+        else -> "本机支持时，可按电量暂停和恢复充电。"
+    }
     SettingToggle(
-        "自动控制充电", "开启后按电量控制充电，重开 Nook 时自动继续。", charge.enabled,
+        "自动控制充电", description, charge.enabled,
         enabled = charge.canEnable || charge.canDisable,
     ) { enable ->
         onCharge(if (enable) ChargeAction.Enable else ChargeAction.Disable)
@@ -54,7 +61,7 @@ internal fun ChargingSettings(
             }
         }
         HorizontalDivider(color = colors.outline)
-        SettingRow("停止充电", "电量达到上限后，设备将使用电池供电。") {
+        SettingRow("停止充电", "电量达到上限时暂停充电。") {
             PercentPicker(limits.stop, limits.stopOptions, charge.canEditLimits) { stop ->
                 onCharge(ChargeAction.Limits(limits.copy(stop = stop)))
             }
@@ -73,9 +80,12 @@ internal fun ChargingSettings(
             else -> charge.message
         }
         Text(
-            status, fontSize = 16.sp, style = numberStyle,
+            status, Modifier.weight(1f).padding(end = 8.dp), fontSize = 16.sp, style = numberStyle,
             color = if (indicator == BatteryIndicator.Error) colors.error else colors.onSurfaceVariant,
         )
+        charge.statusAction?.let { action ->
+            NookAction(action.label) { onCharge(action) }
+        }
     }
     if (charge.enabled && !notificationsVisible) {
         Text("通知已关闭，可在此关闭充电管理", fontSize = 15.sp, color = colors.onSurfaceVariant)
@@ -96,10 +106,10 @@ private fun RootPermission(charge: ChargeState, onOpenManager: (RootManager) -> 
         }
     }
     val description = when (status) {
-        RootStatus.Unchecked -> "${status.label}。授权后可开启自动控制充电。"
+        RootStatus.Unchecked -> "${status.label}。授权后检查兼容性。"
         RootStatus.Checking -> status.label
-        RootStatus.Previous -> "${status.label}。开启时自动确认权限。"
-        RootStatus.Granted -> "${status.label}。关闭自动控制后仍保留授权。"
+        RootStatus.Previous -> "${status.label}。检查或开启时会核实权限。"
+        RootStatus.Granted -> "${status.label}。请勿同时使用其他限充工具。"
         RootStatus.Unavailable -> "${status.label}。请确认本机已启用 Root。"
         RootStatus.Manager, RootStatus.Denied -> {
             val name = when (manager) {

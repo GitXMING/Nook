@@ -43,9 +43,7 @@ class MainActivity : ComponentActivity() {
     private var notificationsVisible by mutableStateOf(false)
     private var returningFromRootManager = false
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        // Denying notifications does not prevent local control or the required foreground service.
         notificationsVisible = ChargeControlService.notificationsVisible(this)
-        dashboard.changeCharge(ChargeAction.Enable)
     }
 
     private val policies by lazy { requireNotNull(getSystemService(DevicePolicyManager::class.java)) }
@@ -200,12 +198,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun changeCharge(action: ChargeAction) {
+        // A late notification permission result must never re-enable charging control.
+        dashboard.changeCharge(action)
         if (action == ChargeAction.Enable && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            dashboard.changeCharge(action)
         }
     }
 

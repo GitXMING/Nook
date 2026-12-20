@@ -2,11 +2,15 @@ package com.yakun.nook
 
 import android.content.Context
 import android.content.res.Resources
-import android.os.Build
 import java.io.IOException
 import java.util.UUID
 
 internal enum class ChargeRetry { None, Deferred, Limited }
+
+internal fun String.isChargeDriverId() = when (this) {
+    MTK_DRIVER, "qcom", "behaviour", "battery_enabled", "input_suspend" -> true
+    else -> false
+}
 
 internal class ChargeException(
     message: String,
@@ -17,24 +21,23 @@ internal class ChargeException(
 ) : IOException(message, cause)
 
 // The service keeps this descriptor, never an idle privileged shell.
-internal class ChargeDevice private constructor(private val resources: Resources, val bootId: String) {
+internal class ChargeDevice private constructor(
+    private val resources: Resources,
+    val bootId: String,
+    val driverId: String,
+) {
     companion object {
-        suspend fun check(context: Context, recovering: Boolean = false): ChargeDevice {
-            // Reject other devices before starting a charging session. The guard also verifies
-            // the vendor firmware, kernel and actual driver state for every operation.
-            val supported = when (Build.DEVICE) {
-                "phhgsi_arm64_a" -> Build.VERSION.SDK_INT == 27 && Build.BOARD == "k55v1_64" &&
-                    Build.HARDWARE == "mt6755" && Build.VERSION.INCREMENTAL == "190728"
-                "houji" -> Build.VERSION.SDK_INT == 36 && Build.VERSION.INCREMENTAL == "OS3.0.307.0.WNCCNXM"
-                else -> false
-            }
-            if (!supported) throw ChargeException("这台设备或当前系统版本尚未适配充电管理")
+        suspend fun check(context: Context, driverId: String? = null): ChargeDevice {
             val resources = context.resources
-            return ChargeDevice(resources, ChargeGuard.checkDevice(resources, recovering))
+            val (boot, driver) = ChargeGuard.checkDevice(resources, driverId)
+            return ChargeDevice(resources, boot, driver)
         }
+
+        // Recovery must not run discovery or require that a new pause is allowed.
+        suspend fun recover(context: Context, record: ChargeRestore) = ChargeGuard.recover(context.resources, record)
     }
 
-    suspend fun prepare() = ChargeGuard.prepare(resources, bootId, UUID.randomUUID().toString())
+    val suspendsInput get() = driverId == "qcom" || driverId == "input_suspend"
 
-    suspend fun recover(bootId: String, token: String) = ChargeGuard.recover(resources, bootId, token)
+    suspend fun prepare() = ChargeGuard.prepare(resources, driverId, bootId, UUID.randomUUID().toString())
 }

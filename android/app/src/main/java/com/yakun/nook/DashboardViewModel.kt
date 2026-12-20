@@ -209,7 +209,8 @@ private fun Intent.battery(): Battery {
     val percent = if (scale > 0 && level in 0..scale) (level * 100L / scale).toInt() else null
     val plugged = getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
     val status = getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-    return Battery(percent, plugged, status)
+    val health = getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+    return Battery(percent, plugged, status, health)
 }
 
 internal fun Context.currentBattery() = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.battery()

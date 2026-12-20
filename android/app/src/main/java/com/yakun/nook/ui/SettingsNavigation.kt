@@ -63,7 +63,7 @@ internal enum class SettingsSection(
     Computers("电脑管理", R.drawable.ic_monitor, "管理与这台设备配对的电脑。", "配对 添加电脑 移除"),
     Screen("屏幕联动", R.drawable.ic_screen_link, "跟随当前选中的电脑亮屏和息屏。", "当前电脑 跟随选中的电脑亮灭屏 系统锁屏权限"),
     Charging("充电管理", R.drawable.ic_charging, "充电设置只对本机生效，切换电脑时保持不变。",
-        "自动控制充电 开始充电 停止充电 电池 电量 上限 下限 阈值 Root 权限 申请授权 打开管理器 超级用户");
+        "自动控制充电 开始充电 停止充电 电池 电量 上限 下限 阈值 Root 权限 申请授权 打开管理器 超级用户 兼容性 重新检查 继续验证 重试恢复");
 
     fun matches(query: String) = title.contains(query) || items.contains(query, ignoreCase = true)
 }

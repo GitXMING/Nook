@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.datastore.preferences.core.Preferences
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,11 +30,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class ChargeControlService : Service() {
     companion object {
         const val OPEN_SETTINGS = "com.yakun.nook.CHARGING_SETTINGS"
         private const val CHECK_ROOT = "check_root"
+        private const val RECHECK = "recheck"
+        private const val VERIFY = "verify"
+        private const val RECOVER = "recover"
         private const val ENABLE = "enable"
         private const val DISABLE = "disable"
         private const val RESUME = "resume"
@@ -42,6 +48,7 @@ class ChargeControlService : Service() {
         private const val CHANNEL = "charge"
         private const val NOTIFICATION = 2
         private const val HEARTBEAT_MILLIS = 30_000L
+        private const val RECHARGE_MILLIS = 15_000L
         private const val MAX_RETRIES = 2
 
         // Process-local results survive Activity and Service recreation. Only an active
@@ -59,11 +66,17 @@ class ChargeControlService : Service() {
                 pending = saved.chargeRestore()
                 val enabled = saved[chargeControlEnabled] == true
                 val root = if (saved[chargeRootVerified] == true) RootStatus.Previous else RootStatus.Unchecked
-                val resume = enabled || pending != null
+                val verified = saved.driverId(chargeVerifiedDriver)
+                val resume = pending != null || enabled && verified != null
                 snapshot.value = ChargeState(
                     phase = if (resume) ChargePhase.Starting else ChargePhase.Off,
-                    status = if (resume) "正在读取充电状态" else "由系统控制充电",
+                    status = when {
+                        resume -> "正在读取充电状态"
+                        enabled -> "需要重新检查并验证充电接口"
+                        else -> "由系统控制充电"
+                    },
                     enabled = enabled, root = root, limits = saved.chargeLimits(),
+                    verifiedDriverId = verified, restorePending = pending != null,
                 )
             } catch (error: IllegalArgumentException) {
                 invalidSettings(requireNotNull(error.message))
@@ -75,7 +88,7 @@ class ChargeControlService : Service() {
         private fun invalidSettings(message: String) {
             // A valid restore record still takes precedence over a malformed threshold.
             val phase = if (pending == null) ChargePhase.Failed else ChargePhase.Starting
-            snapshot.value = ChargeState(phase = phase, status = message)
+            snapshot.value = ChargeState(phase = phase, status = message, restorePending = pending != null)
         }
 
         // DataStore and the first visible Activity can arrive in either order.
@@ -95,6 +108,9 @@ class ChargeControlService : Service() {
             val current = state.value
             return when (command) {
                 CHECK_ROOT -> current.canCheckRoot
+                RECHECK -> current.statusAction == ChargeAction.Recheck
+                VERIFY -> current.statusAction == ChargeAction.Verify
+                RECOVER -> current.statusAction == ChargeAction.Recover
                 ENABLE -> current.canEnable
                 RESUME -> current.phase == ChargePhase.Starting
                 LIMITS -> current.canEditLimits
@@ -106,6 +122,9 @@ class ChargeControlService : Service() {
         internal fun request(context: Context, action: ChargeAction) {
             when (action) {
                 ChargeAction.CheckRoot -> dispatch(context, CHECK_ROOT)
+                ChargeAction.Recheck -> dispatch(context, RECHECK)
+                ChargeAction.Verify -> dispatch(context, VERIFY)
+                ChargeAction.Recover -> dispatch(context, RECOVER)
                 ChargeAction.Enable -> dispatch(context, ENABLE)
                 ChargeAction.Disable -> dispatch(context, DISABLE)
                 is ChargeAction.Limits -> dispatch(context, LIMITS, action.limits)
@@ -138,15 +157,19 @@ class ChargeControlService : Service() {
     private var observer: Job? = null
     private var watch: Job? = null
     private var recheck: Job? = null
+    private var verificationSource = 0
+    private var waitingForInput = false
     private var waitCount = 0
     private var recoveryRetries = 0
     private var lastHeartbeatMillis = 0L
     private var closing = false
+    private val closeRequested get() = closing || dispatchedCommand == DISABLE
     private var foreground = false
     private var lastStartId = 0
     private var queuedOperations = 0
     private val notifications by lazy { requireNotNull(getSystemService(NotificationManager::class.java)) }
     private val limits get() = checkNotNull(state.value.limits)
+    private val unverified get() = state.value.verifiedDriverId == null
     private val wake = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             serial {
@@ -163,9 +186,10 @@ class ChargeControlService : Service() {
         val requested = command == dispatchedCommand
         if (requested || command == DISABLE) dispatchedCommand = null
         when (command) {
-            CHECK_ROOT, ENABLE, RESUME -> if (requested && accepts(command) && !closing) {
-                val needsControl = command == ENABLE || state.value.enabled || pending != null
-                if (!needsControl || enterForeground()) serial { start(command, needsControl) }
+            CHECK_ROOT, RECHECK, VERIFY, RECOVER, ENABLE, RESUME -> if (requested && accepts(command) && !closing) {
+                val needsControl = command == ENABLE || command == VERIFY || pending != null ||
+                    command != RECHECK && state.value.enabled && !unverified
+                if (!needsControl || enterForeground()) serial { start(command) }
             }
             DISABLE -> if (!closing) {
                 // Invalidate a pause before waiting for the in-flight operation.
@@ -182,8 +206,9 @@ class ChargeControlService : Service() {
                         it[chargeStartPercent] = next.start
                         it[chargeStopPercent] = next.stop
                     }
+                    val oldStart = limits.start
                     snapshot.value = state.value.copy(limits = next)
-                    evaluate()
+                    evaluate(previousStart = oldStart)
                 }
             }
         }
@@ -231,37 +256,33 @@ class ChargeControlService : Service() {
         }
     }
 
-    private suspend fun start(command: String, needsControl: Boolean) {
-        if (needsControl) publish(ChargePhase.Checking, "正在读取充电状态")
+    private suspend fun start(command: String) {
+        publish(ChargePhase.Checking, "正在读取充电状态")
+        if (command == ENABLE) {
+            dashboardPreferences.edit { it[chargeControlEnabled] = true }
+            snapshot.value = state.value.copy(enabled = true, offNotSaved = false)
+        }
+        if (closeRequested) return
         if (state.value.root != RootStatus.Granted) {
             snapshot.value = state.value.copy(root = RootStatus.Checking)
             recordRoot(ChargeGuard.checkRoot())
         }
-        if (closing) return
-        if (!needsControl) {
-            inactive()
-            return
-        }
+        if (closeRequested) return
         if (state.value.root != RootStatus.Granted) {
             reportFailure("需要 Root 授权")
             return
         }
-        if (pending != null) recoverPending()
-        if (closing) return
-        if (command == ENABLE) {
-            // Check support before saving the switch. An external restriction is a
-            // waiting condition, not an unsupported device or a failed activation.
-            val waiting = try {
-                device = ChargeDevice.check(this)
-                null
-            } catch (error: ChargeException) {
-                if (error.retry != ChargeRetry.Deferred) throw error
-                error
-            }
-            if (closing) return
-            dashboardPreferences.edit { it[chargeControlEnabled] = true }
-            snapshot.value = state.value.copy(enabled = true, offNotSaved = false)
-            if (waiting != null) throw waiting
+        if (state.value.limits != null && pending == null && (command == RECHECK || command == CHECK_ROOT && unverified)) {
+            val candidate = ChargeDevice.check(this)
+            if (closeRequested) return
+            if (!unverified) dashboardPreferences.edit { it.remove(chargeVerifiedDriver) }
+            snapshot.value = state.value.copy(verifiedDriverId = null, candidateId = candidate.driverId)
+            publish(ChargePhase.Off, "已识别充电接口，等待验证")
+            return
+        }
+        // Only a deliberate start may turn an announced candidate into a live session.
+        if (unverified && (command == ENABLE || command == VERIFY)) {
+            device = ChargeDevice.check(this, checkNotNull(state.value.candidateId))
         }
         evaluate()
     }
@@ -269,8 +290,7 @@ class ChargeControlService : Service() {
     private suspend fun recoverPending() {
         val record = pending ?: return
         publish(ChargePhase.Restoring, "正在恢复系统充电")
-        val recovery = ChargeDevice.check(this, recovering = true)
-        recovery.recover(record.bootId, record.token)
+        ChargeDevice.recover(this, record)
         clearPending()
     }
 
@@ -318,6 +338,7 @@ class ChargeControlService : Service() {
         when {
             pending != null -> reportFailure("恢复系统充电需要 Root 授权")
             state.value.limits == null -> reportFailure("充电设置无效")
+            state.value.enabled && unverified -> publish(ChargePhase.Off, "需要重新检查并验证充电接口")
             else -> publish(ChargePhase.Off, "由系统控制充电")
         }
     }
@@ -328,7 +349,7 @@ class ChargeControlService : Service() {
         observer = scope.launch {
             batteryChanges().distinctUntilChanged().collect { sample ->
                 if (sample != reading.value) serial {
-                    if (observer != null && !closing) evaluate()
+                    if (observer != null && !closing) evaluate(change = sample)
                 }
             }
         }
@@ -348,7 +369,11 @@ class ChargeControlService : Service() {
         waitCount = 0
         val message = when {
             sample?.percent == null -> "正在等待有效电量"
-            !sample.wired -> "监控中，等待接入有线电源"
+            sample.health != BatteryManager.BATTERY_HEALTH_GOOD -> "等待电池健康状态正常"
+            !sample.wired -> "等待接入有线电源"
+            unverified && (!sample.charging || sample.percent == 100) -> "等待正常充电后验证"
+            unverified && device?.driverId == MTK_DRIVER -> "等待充至 ${limits.stop}% 时验证"
+            unverified -> "等待电量高于 ${limits.start}% 后验证"
             else -> "监控中，充至 ${limits.stop}% 时暂停"
         }
         publish(ChargePhase.Monitoring, message)
@@ -358,30 +383,53 @@ class ChargeControlService : Service() {
         publish(ChargePhase.Paused, "已暂停充电，降至 ${limits.start}% 时恢复")
     }
 
-    private fun shouldPause(sample: Battery?) =
-        !closing && sample?.charging == true && sample.percent != null && sample.percent >= limits.stop
+    private fun shouldPause(sample: Battery?): Boolean {
+        if (closeRequested || sample?.charging != true || sample.percent == null ||
+            sample.health != BatteryManager.BATTERY_HEALTH_GOOD
+        ) return false
+        if (unverified) {
+            if (sample.percent == 100) return false
+            if (device?.driverId != MTK_DRIVER) return sample.percent > limits.start
+        }
+        return sample.percent >= limits.stop
+    }
 
-    private suspend fun evaluate(waking: Boolean = false) {
-        if (closing) return
+    private suspend fun evaluate(waking: Boolean = false, previousStart: Int? = null, change: Battery? = null) {
+        if (closeRequested) return
+        if (state.value.phase == ChargePhase.Verifying) {
+            // Keep the actual broadcast. A sticky read can already show a reconnected cable.
+            val sample = change ?: currentBattery()
+            reading.value = sample
+            if (!sameSupply(sample) || sample?.percent == null || guard != null && sample.percent <= limits.start) {
+                if (guard != null) finishEarly() else interruptVerification("充电条件变化，本次未完成验证")
+            }
+            return
+        }
         recheck?.cancel()
         recheck = null
         val active = guard
         if (active == null && pending != null) recoverPending()
-        if (closing) return
-        if (!state.value.enabled || state.value.limits == null) {
+        if (closeRequested) return
+        if (!state.value.enabled || state.value.limits == null || device == null && unverified) {
             stopMonitoring()
             inactive()
             return
         }
-        if (device == null) device = ChargeDevice.check(this)
-        if (closing) return
+        if (device == null) device = ChargeDevice.check(this, checkNotNull(state.value.verifiedDriverId))
+        if (closeRequested) return
         val sample = currentBattery()
         reading.value = sample
         listen()
         if (active != null) {
-            if (sample?.percent == null || sample.percent <= limits.start) {
+            if (sample?.percent == null || sample.percent <= limits.start || unverified && !sample.wired) {
                 release()
-                if (!closing) monitoring(sample)
+                if (closeRequested) return
+                // Raising the lower limit must release immediately, but it cannot
+                // stand in for a natural discharge to that limit.
+                if (!unverified) monitoring(sample)
+                else if (sample?.percent != null && sample.wired && sample.percent <= (previousStart ?: limits.start)) {
+                    observeRecharge(checkNotNull(device))
+                } else interruptVerification("首次充放电周期已中断")
             } else {
                 if (waking || SystemClock.elapsedRealtime() - lastHeartbeatMillis >= HEARTBEAT_MILLIS) {
                     heartbeat(active)
@@ -401,35 +449,160 @@ class ChargeControlService : Service() {
         publish(ChargePhase.Preparing, "正在准备暂停充电")
         val prepared = authorized.prepare()
         guard = prepared
-        if (!closing) {
-            val record = ChargeRestore(authorized.bootId, prepared.token)
+        if (!closeRequested) {
+            val record = ChargeRestore(authorized.bootId, prepared.token, authorized.driverId)
             dashboardPreferences.edit {
                 it[chargeRestorePending] = true
                 it[chargeRestoreBoot] = record.bootId
                 it[chargeRestoreToken] = record.token
+                it[chargeRestoreDriver] = authorized.driverId
             }
             pending = record
+            snapshot.value = state.value.copy(restorePending = true)
         }
         // Re-read the sticky broadcast after root startup and durable storage, both of
         // which can outlive the battery event that originally triggered this decision.
-        if (!shouldPause(currentBattery())) {
+        val sample = currentBattery()
+        reading.value = sample
+        if (!shouldPause(sample)) {
             release()
-            if (!closing) monitoring(reading.value)
+            if (!closeRequested) monitoring(sample)
             return
         }
-        if (!prepared.pause(limits.stop)) {
+        if (unverified) {
+            verificationSource = checkNotNull(sample).source
+            waitingForInput = authorized.suspendsInput
+            publish(ChargePhase.Verifying, "正在验证暂停充电")
+        }
+        if (unverified && authorized.driverId != MTK_DRIVER) {
+            val paused = prepared.verify(limits.start)
+            release()
+            if (closeRequested) return
+            if (paused) observeRecharge(authorized) else interruptVerification("充电条件变化，本次未完成验证")
+            return
+        }
+        if (!prepared.pause(limits.stop, first = unverified)) {
             finishEarly()
             return
         }
         waitCount = 0
-        if (closing) return
-        publishPaused()
+        if (closeRequested) return
         watchGuard(prepared)
     }
 
+    private fun interruptVerification(message: String) {
+        stopMonitoring()
+        reportFailure(message)
+    }
+
+    // Only input suspension may initially hide power. Once it returns, both
+    // broadcasts and active samples must agree with the original wired source.
+    private fun sameSupply(sample: Battery?): Boolean {
+        if (sample == null) return false
+        if (waitingForInput && !sample.plugged) return true
+        waitingForInput = false
+        return sample.source == verificationSource
+    }
+
+    // The guard has already exited and its receipt is cleared. Keep the mutex
+    // free for shutdown and accept evidence only for this exact live session.
+    private fun observeRecharge(authorized: ChargeDevice) {
+        publish(ChargePhase.Verifying, "已解除限制，正在确认恢复充电")
+        recheck = scope.launch {
+            val manager = requireNotNull(getSystemService(BatteryManager::class.java))
+            val deadline = SystemClock.elapsedRealtime() + RECHARGE_MILLIS
+            var charging = 0
+            var driverResolved = authorized.driverId != MTK_DRIVER
+            var verificationFailure: String? = null
+            var verificationError: ChargeException? = null
+            while (SystemClock.elapsedRealtime() < deadline && charging < 2) {
+                delay(1_000L)
+                val status = withContext(Dispatchers.IO) {
+                    manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)
+                }
+                val sample = currentBattery()
+                reading.value = sample
+                if (!sameSupply(sample) || sample?.percent == null) break
+                if (sample.health != BatteryManager.BATTERY_HEALTH_GOOD) {
+                    verificationFailure = "等待电池健康状态正常"
+                    break
+                }
+                if (SystemClock.elapsedRealtime() > deadline) break
+                charging = if (sample.charging && status == BatteryManager.BATTERY_STATUS_CHARGING) {
+                    charging + 1
+                } else 0
+            }
+            while (authorized.driverId == MTK_DRIVER && charging >= 2 &&
+                !driverResolved && verificationFailure == null &&
+                SystemClock.elapsedRealtime() < deadline
+            ) {
+                if (closeRequested) return@launch
+                val sample = currentBattery()
+                reading.value = sample
+                if (!sameSupply(sample) || sample?.percent == null) {
+                    verificationFailure = "充电条件变化，本次未完成验证"
+                    break
+                }
+                if (sample.health != BatteryManager.BATTERY_HEALTH_GOOD) {
+                    verificationFailure = "等待电池健康状态正常"
+                    break
+                }
+                try {
+                    ChargeDevice.check(this@ChargeControlService, MTK_DRIVER)
+                    val after = currentBattery()
+                    reading.value = after
+                    if (!sameSupply(after) || after?.percent == null) {
+                        verificationFailure = "充电条件变化，本次未完成验证"
+                    } else if (after.health != BatteryManager.BATTERY_HEALTH_GOOD) {
+                        verificationFailure = "等待电池健康状态正常"
+                    } else {
+                        driverResolved = true
+                    }
+                } catch (error: ChargeException) {
+                    if (error.retry != ChargeRetry.Deferred) {
+                        verificationError = error
+                        break
+                    }
+                }
+                if (!driverResolved && verificationFailure == null) delay(1_000L)
+            }
+            serial {
+                if (closeRequested || device !== authorized) return@serial
+                recheck = null
+                verificationError?.let { throw it }
+                if (charging < 2 || !driverResolved || verificationFailure != null) {
+                    interruptVerification(verificationFailure ?: "已解除限制，未能确认恢复充电")
+                    return@serial
+                }
+                if (closeRequested) return@serial
+                dashboardPreferences.edit { it[chargeVerifiedDriver] = authorized.driverId }
+                snapshot.value = state.value.copy(
+                    phase = ChargePhase.Monitoring, verifiedDriverId = authorized.driverId, candidateId = null,
+                )
+                evaluate()
+            }
+        }
+    }
+
     private fun watchGuard(prepared: ChargeGuard) {
-        lastHeartbeatMillis = SystemClock.elapsedRealtime()
+        if (!unverified) publishPaused()
         watch = scope.launch {
+            // The first natural cycle has a receipt but is not yet proven to
+            // have stopped charging. Leave the control mutex free for release.
+            if (unverified) {
+                val paused = try {
+                    prepared.awaitPause()
+                } catch (error: IOException) {
+                    serial { if (guard === prepared && !closeRequested) throw error }
+                    return@launch
+                }
+                serial {
+                    if (guard !== prepared || closeRequested) return@serial
+                    if (paused) publishPaused() else finishEarly()
+                }
+                if (!paused) return@launch
+            }
+            lastHeartbeatMillis = SystemClock.elapsedRealtime()
             launch {
                 prepared.waitForDeath()
                 serial {
@@ -451,7 +624,9 @@ class ChargeControlService : Service() {
 
     private suspend fun finishEarly() {
         release()
-        if (!closing) waitForChange("等待充电状态更新")
+        if (closeRequested) return
+        if (unverified) interruptVerification("首次充放电周期已中断")
+        else waitForChange("等待充电状态更新")
     }
 
     private fun waitForChange(message: String) {
@@ -492,15 +667,18 @@ class ChargeControlService : Service() {
             it.remove(chargeRestorePending)
             it.remove(chargeRestoreBoot)
             it.remove(chargeRestoreToken)
+            it.remove(chargeRestoreDriver)
         }
-        if (saveDisabled) snapshot.value = state.value.copy(offNotSaved = false)
+        snapshot.value = state.value.copy(restorePending = false, offNotSaved = current.offNotSaved && !saveDisabled)
         pending = null
         recoveryRetries = 0
     }
 
     private suspend fun release() {
         val active = guard ?: return
-        watch?.cancel()
+        // awaitPause and awaitExit consume the same pipe. End the first read
+        // before asking the guard to release or draining its final reply.
+        watch?.cancelAndJoin()
         watch = null
         guard = null
         publish(ChargePhase.Restoring, "正在恢复系统充电")
@@ -525,7 +703,7 @@ class ChargeControlService : Service() {
             if (!error.processExited || record == null) throw error
             // No acknowledgement, but the old process is confirmed dead. The single
             // recovery command rechecks the exclusive lock, boot and root receipt.
-            ChargeDevice.check(this, recovering = true).recover(record.bootId, record.token)
+            ChargeDevice.recover(this, record)
             replyFailure = error
         }
         if (pending != null) clearPending()
@@ -558,16 +736,18 @@ class ChargeControlService : Service() {
                 current.root == RootStatus.Manager -> "需要 Root 授权，无法保存权限状态"
             else -> "无法保存充电设置"
         }
-        if (!closing && foreground && current.root == RootStatus.Granted && (current.enabled || pending != null)) {
+        if (!closeRequested && foreground && current.root == RootStatus.Granted &&
+            (pending != null || current.enabled && !unverified)
+        ) {
             // A storage error has no guard retry policy. Retry it only if a
             // pending pause still needs recovery or its record needs clearing.
             val retry = when {
-                problem?.retry == ChargeRetry.Deferred -> true
-                pending != null && (problem == null || problem.retry == ChargeRetry.Limited) &&
+                pending != null && (problem == null || problem.retry != ChargeRetry.None) &&
                     recoveryRetries < MAX_RETRIES -> {
                     recoveryRetries++
                     true
                 }
+                pending == null && problem?.retry == ChargeRetry.Deferred -> true
                 else -> pending == null && problem?.retry == ChargeRetry.Limited && waitCount < MAX_RETRIES
             }
             if (retry) {
@@ -576,6 +756,7 @@ class ChargeControlService : Service() {
             }
         }
         stopMonitoring()
+        snapshot.value = state.value.copy(candidateId = null)
         reportFailure(message)
     }
 

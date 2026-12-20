@@ -15,11 +15,11 @@
 | 看板布局与读数 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 展开模板并校验网格，[BoardEditor](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 负责显示、编辑与分页，[Metrics](../android/app/src/main/java/com/yakun/nook/ui/Metrics.kt) 绘制读数与曲线 | A3、B3–B5、C2 |
 | 屏幕联动 | [HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 处理事件，[DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 判断归属，[MainActivity](../android/app/src/main/java/com/yakun/nook/MainActivity.kt) 执行 | D1–D3 |
 | 屏幕保护 | [ProtectionSettings](../android/app/src/main/java/com/yakun/nook/ProtectionSettings.kt) 定义设置，[ScreenProtection](../android/app/src/main/java/com/yakun/nook/ScreenProtection.kt) 计时与恢复，[WindowBrightness](../android/app/src/main/java/com/yakun/nook/WindowBrightness.kt) 换算窗口亮度，[PixelShift](../android/app/src/main/java/com/yakun/nook/ui/PixelShift.kt) 限制偏移 | B6、D6 |
-| 本机充电 | [ChargeControlService](../android/app/src/main/java/com/yakun/nook/ChargeControlService.kt) 管理状态与阈值，[ChargeDevice](../android/app/src/main/java/com/yakun/nook/ChargeDevice.kt) 核实适配，[ChargeGuard](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt) 执行停充与恢复 | D4、D5 |
+| 本机充电 | [ChargeControlService](../android/app/src/main/java/com/yakun/nook/ChargeControlService.kt) 管理阈值和验证周期，[ChargeDevice](../android/app/src/main/java/com/yakun/nook/ChargeDevice.kt) 与 [ChargeGuard](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt) 调用[守护脚本](../android/app/src/main/res/raw/charge_guard.sh)识别、停充与恢复 | D4、D5 |
 
 ## 验收现状
 
-**截至 2026-12-19**，下列功能已实现，整体验收部分通过。按[验收规范](ACCEPTANCE.md)优先补验双 USB 物理拔插、屏幕联动和跨平台运行。详细证据见各模块链接。
+**截至 2026-12-20**，整体验收部分通过。按[验收规范](ACCEPTANCE.md)优先补验双 USB 物理拔插、屏幕联动和跨平台运行。详细证据见各模块链接。
 
 | 模块与验收编号 | 已验证范围 | 主要待补验项 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 | [看板与编排](../.agents/notes/proposed/android-widgets.md#验收记录) · A1、B1–B5 | 两机主题、模板、组件编辑与冷启动恢复，小米 14 缩窗分页 | 更多尺寸、双屏分别保存布局、跨主机组件筛选 |
 | [分栏设置](../.agents/notes/proposed/android-charging.md#第一阶段实施记录) · A1、B1、B2 | 平板常规、紧凑双栏与单栏返回，小米 14 挖孔与手势返回 | 长内容滚动、主机增删和授权变化 |
 | [屏幕联动](../.agents/notes/proposed/android-screen-protection.md#真机验收) · D1–D3 | 仅核对两机手动息屏与唤醒时的应用状态 | 主机事件触发、切换后的控制权、整夜待机 |
-| [充电管理](../.agents/notes/proposed/android-charging.md#正式应用验收记录) · D4、D5 | 自动接续版完成平板 USB 短测。小米 14 的充电实测对应此前的独立授权版 | 小米 14 自动接续、整机重启、墙充 AC、完整周期、深睡与故障恢复 |
+| [通用充电管理](../.agents/notes/proposed/android-charging-compatibility.md#实施与验收记录) · D4、D5 | Pad 当前安装第六版 R8 Release `21e487bb…`，同签覆盖成功并完成延迟 `Cmd discharging` 异步首停、关闭后恢复。小米 14 当前安装第七版 `Good|Cool` 修复包 R8 Release `b64bc7…`，同签覆盖保留数据并完成 qcom 首验、65% 暂停与关闭恢复。两机 Debug、Release、lint 均 0 errors、8 warnings，证书一致 | 两机下限复充和完整自然周期仍未完成。其余接口、升级矩阵和完整恢复分别补验 |
 | [屏幕保护](../.agents/notes/proposed/android-screen-protection.md#真机验收) · B6、D6 | 两机正式包验证 30 秒偏移、5 分钟调暗及 30 分钟连续运行 | 其他等待档、跨主机、授权异常与调暗中断 |
 | [桌面与命令行](../.agents/notes/proposed/desktop-management.md#macos-空闲短测) · E1、E2 | macOS 桌面窗口可见与隐藏时的空闲短测 | 在线开销、托盘退出、跨平台启动与驻留、无桌面运行 |
 

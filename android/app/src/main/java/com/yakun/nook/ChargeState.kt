@@ -26,6 +26,11 @@ sealed interface ChargeAction {
     data object Enable : ChargeAction
     data object Disable : ChargeAction
     data class Limits(val limits: ChargeLimits) : ChargeAction
+
+    sealed class Status(val label: String) : ChargeAction
+    data object Recheck : Status("重新检查")
+    data object Verify : Status("继续验证")
+    data object Recover : Status("重试恢复")
 }
 
 enum class RootStatus(val label: String) {
@@ -39,7 +44,8 @@ enum class RootManager(val packageName: String) {
 
 enum class ChargePhase(val busy: Boolean = false) {
     Unchecked(busy = true), Starting(busy = true), Off, Checking(busy = true), Monitoring,
-    Preparing(busy = true), Paused, Restoring(busy = true), Closing(busy = true), Waiting, Rejected, Failed
+    Preparing(busy = true), Verifying(busy = true), Paused, Restoring(busy = true), Closing(busy = true),
+    Waiting, Rejected, Failed
 }
 
 data class ChargeState(
@@ -50,16 +56,28 @@ data class ChargeState(
     val root: RootStatus = RootStatus.Unchecked,
     val manager: RootManager? = null,
     internal val offNotSaved: Boolean = false,
+    internal val verifiedDriverId: String? = null,
+    internal val candidateId: String? = null,
+    internal val restorePending: Boolean = false,
 ) {
     val message get() = if (offNotSaved) "$status。关闭设置未保存，下次打开可能重新启用" else status
-    private val busy get() = phase.busy || root == RootStatus.Checking
-    val canCheckRoot get() = !busy && root != RootStatus.Granted
-    val canEnable get() = !enabled && !busy && limits != null &&
-        (phase == ChargePhase.Off || phase == ChargePhase.Rejected) &&
+    private val ready get() = (phase == ChargePhase.Off || phase == ChargePhase.Rejected || phase == ChargePhase.Failed) &&
         (root == RootStatus.Granted || root == RootStatus.Previous)
+    val canCheckRoot get() = !phase.busy && root != RootStatus.Checking && root != RootStatus.Granted
+    val canEnable get() = !enabled && ready && limits != null && !restorePending &&
+        (candidateId != null || phase == ChargePhase.Off && verifiedDriverId != null)
     val canDisable get() = enabled
     val canEditLimits get() = enabled && limits != null &&
-        (phase == ChargePhase.Monitoring || phase == ChargePhase.Paused || phase == ChargePhase.Waiting)
+        (phase == ChargePhase.Monitoring || phase == ChargePhase.Paused || phase == ChargePhase.Waiting && !restorePending)
+
+    internal val statusAction: ChargeAction.Status?
+        get() = when {
+            !ready -> null
+            restorePending -> ChargeAction.Recover
+            limits == null || canEnable -> null
+            candidateId != null -> ChargeAction.Verify
+            else -> ChargeAction.Recheck
+        }
 }
 
 enum class BatteryIndicator(val label: String) {
@@ -67,7 +85,7 @@ enum class BatteryIndicator(val label: String) {
     Full("已充满"), Plugged("已接电源"), Battery("")
 }
 
-internal data class Battery(val percent: Int?, val source: Int, val status: Int) {
+internal data class Battery(val percent: Int?, val source: Int, val status: Int, val health: Int) {
     val plugged get() = source > 0
     val wired get() = source == BatteryManager.BATTERY_PLUGGED_USB || source == BatteryManager.BATTERY_PLUGGED_AC
     val charging get() = wired && status == BatteryManager.BATTERY_STATUS_CHARGING

@@ -13,7 +13,8 @@
 | [屏幕保护](PRODUCT.md#屏幕保护) | `DashboardViewModel.changeProtection` 只保存本机设置，`Preferences.protectionSettings` 校验读取值。主机快照不覆盖设置或错误 | `MainActivity` 将输入、焦点和生命周期交给 `ScreenProtection` 统一计时。`NookApp` 指明普通看板是否可见，分发偏移步数。各组由 `PixelShift` 按实际留白限位，不另起定时器，不写布局 |
 | 闲时调暗 | `ScreenProtection` 观察亮度模式与手动亮度，控制本窗口的一次调暗与撤销。自动模式只用遮罩 | [WindowBrightness.kt](../android/app/src/main/java/com/yakun/nook/WindowBrightness.kt) 独立确认静默环境与已验证的换算，符合条件才限时只读查询一次。结果不可靠时返回 `null` 使用遮罩。禁止借用充电策略、修改授权记录、写系统亮度或背光节点 |
 | 屏幕联动 | 平板本地授权与当前主机的新事件 | 主机只报告自身状态。快照、心跳和断网均不能驱动亮灭屏 |
-| [本机充电管理](PRODUCT.md#本机充电管理) | `ChargeControlService` 串行决定何时停充和恢复，只有它能写入 DataStore 的充电字段 | `ChargeDevice` 限定适配范围。`ChargeGuard` 核实 Nook 的 Root 权限、检查驱动并执行单次停充与恢复。处理遗留限制时，只解除确认由 Nook 施加的限制。界面转发本机操作，主机端没有控制入口 |
+| [本机充电管理](PRODUCT.md#本机充电管理) | `ChargeControlService` 串行处理启停、验证与恢复，独占 DataStore 充电字段写入。`ChargePreferences` 区分已验证接口和本次待恢复记录 | 界面与服务共用 `ChargeState` 的操作条件。仅本机触发，通知授权结果不派发开启 |
+| 充电接口 | `ChargeDevice` 绑定本次开机与接口，`ChargeGuard` 核实权限并管理单次守护管道 | [守护脚本](../android/app/src/main/res/raw/charge_guard.sh)统一维护接口路径和读写语义。持锁核实归属，只解除 Nook 的限制。恢复不重新选口，遵守[禁探测要求](ACCEPTANCE.md#验收矩阵) |
 | 电量与充电状态 | `DashboardViewModel` 汇合本机电池读数与服务状态，`DashboardState.batteryIndicator` 决定显示优先级 | 顶栏、设置页和电量组件复用同一判定，界面重组不触发 Root 操作 |
 
 ## 精简的判断标准
