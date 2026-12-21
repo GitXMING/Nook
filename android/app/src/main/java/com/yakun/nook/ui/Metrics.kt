@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,10 +25,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -145,7 +148,7 @@ private fun MetricReading(
                 derivedStateOf { history.value.last().cpu?.let { Reading("${it.roundToInt()}%") } }
             }
             val ready by remember(cpu) { derivedStateOf { cpu.value != null } }
-            if (ready) LiveNumber(cpu, if (compact) 36 else 51, style.colors.onSurface)
+            if (ready) LiveNumber(cpu, if (compact) 36 else 51)
             else Label("采集中", 20, color = style.colors.onSurfaceVariant)
         }
         Metric.NETWORK -> {
@@ -163,8 +166,8 @@ private fun MetricReading(
             }
             val hasDown by remember(down) { derivedStateOf { down.value != null } }
             val hasUp by remember(up) { derivedStateOf { up.value != null } }
-            if (hasDown) Speed(down, style.download, size, upload = false)
-            if (hasUp) Speed(up, style.upload, size, upload = true)
+            if (hasDown) LiveNumber(down, size, style.download)
+            if (hasUp) LiveNumber(up, size, style.upload, upload = true)
             if (!hasDown && !hasUp) Label("采集中", 20, color = style.colors.onSurfaceVariant)
         }
     }
@@ -188,6 +191,7 @@ private fun Memory(history: State<List<Sample>>, small: Boolean) {
         else -> 40
     }
     Text(
+        modifier = Modifier.pixelShift(),
         text = buildAnnotatedString {
             withStyle(SpanStyle(fontSize = number.sp, fontWeight = FontWeight.Bold)) {
                 append(used)
@@ -217,21 +221,6 @@ private fun speedReading(bytesPerSecond: Long): Reading {
 }
 
 @Composable
-private fun Speed(reading: State<Reading?>, color: Color, numberSize: Int, upload: Boolean) {
-    val style = LocalStyle.current
-    val compact = numberSize <= 20
-    Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Symbol(
-            R.drawable.ic_down, if (compact) 16.dp else 22.dp, Modifier.rotate(if (upload) 180f else 0f),
-            color = color, description = if (upload) "上传" else "下载",
-        )
-        val foreground = if (style.showGuides) style.colors.onSurface else color
-        val unitSize = if (compact) 14 else if (style.showGuides) 21 else 18
-        LiveNumber(reading, numberSize, foreground, unitSize)
-    }
-}
-
-@Composable
 private fun numberPaint(size: Int, color: Color, weight: FontWeight): Paint {
     val density = LocalDensity.current
     val face by LocalFontFamilyResolver.current.resolve(fontWeight = weight)
@@ -247,24 +236,47 @@ private fun numberPaint(size: Int, color: Color, weight: FontWeight): Paint {
 
 // Keep the row height fixed. A new value or unit only invalidates the drawing and semantics.
 @Composable
-private fun LiveNumber(reading: State<Reading?>, size: Int, color: Color, unitSize: Int? = null) {
+private fun LiveNumber(reading: State<Reading?>, size: Int, arrowColor: Color? = null, upload: Boolean = false) {
+    val style = LocalStyle.current
+    val compact = size <= 20
+    val arrowSize = if (compact) 16.dp else 22.dp
+    val color = if (style.showGuides || arrowColor == null) style.colors.onSurface else arrowColor
     val normal = numberPaint(size, color, FontWeight.Bold)
-    val small = if (unitSize != null && size > 20) numberPaint(size - 4, color, FontWeight.Bold) else normal
-    val unit = unitSize?.let { numberPaint(it, color, FontWeight.Medium) }
+    val small = if (arrowColor != null && !compact) numberPaint(size - 4, color, FontWeight.Bold) else normal
+    val unit = if (arrowColor != null) {
+        numberPaint(if (compact) 14 else if (style.showGuides) 21 else 18, color, FontWeight.Medium)
+    } else null
     val metrics = remember(normal) { normal.fontMetricsInt }
     val height = with(LocalDensity.current) { (metrics.descent - metrics.ascent).toDp() }
-    Canvas(Modifier.fillMaxWidth().height(height).clipToBounds().semantics {
-        reading.value?.let { text = AnnotatedString(if (it.unit == null) it.number else "${it.number} ${it.unit}") }
-    }) {
-        val value = reading.value ?: return@Canvas
-        val paint = if (value.number.length > 4) small else normal
-        val canvas = drawContext.canvas.nativeCanvas
-        fun baseline(font: Paint) = center.y - (font.descent() + font.ascent()) / 2
-        canvas.drawText(value.number, 0f, baseline(paint), paint)
-        if (unit != null && value.unit != null) {
-            val gap = if (size <= 20) 3.dp else 5.dp
-            val start = ceil(paint.measureText(value.number)) + gap.roundToPx()
-            canvas.drawText(value.unit, start, baseline(unit), unit)
+    val offset = rememberPixelShift()
+    Box(
+        Modifier.fillMaxWidth().height(height).clipToBounds().semantics {
+            reading.value?.let { text = AnnotatedString(if (it.unit == null) it.number else "${it.number} ${it.unit}") }
+        }.drawWithContent {
+            val value = reading.value ?: return@drawWithContent
+            val paint = if (value.number.length > 4) small else normal
+            val gap = (if (compact) 3.dp else 5.dp).roundToPx()
+            val start = if (arrowColor == null) 0f else (arrowSize.roundToPx() + gap).toFloat()
+            val end = start + ceil(paint.measureText(value.number))
+            val width = if (unit != null && value.unit != null) end + gap + ceil(unit.measureText(value.unit)) else end
+            // 箭头和文字共用这次测量，换单位时不会错开一帧。
+            translate(left = offset(this.size.width.toInt() - width.toInt()).toFloat()) {
+                this@drawWithContent.drawContent()
+                val canvas = drawContext.canvas.nativeCanvas
+                fun baseline(font: Paint) = center.y - (font.descent() + font.ascent()) / 2
+                canvas.drawText(value.number, start, baseline(paint), paint)
+                if (unit != null && value.unit != null) {
+                    canvas.drawText(value.unit, end + gap, baseline(unit), unit)
+                }
+            }
+        },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (arrowColor != null) {
+            Symbol(
+                R.drawable.ic_down, arrowSize, Modifier.rotate(if (upload) 180f else 0f),
+                color = arrowColor, description = if (upload) "上传" else "下载",
+            )
         }
     }
 }

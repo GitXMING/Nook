@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yakun.nook.BatteryIndicator
 import com.yakun.nook.DashboardState
 import com.yakun.nook.Host
 import com.yakun.nook.R
@@ -107,14 +108,14 @@ internal fun Header(
                     Connection(active, compact, width < 520.dp)
                 }
             } else {
-                Label(if (page == Page.Settings) "设置" else "添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
+                Label("添加电脑", 19, Modifier.weight(1f), FontWeight.Medium)
             }
             if (showClock) {
                 Label(remember(now) { clock(now) }, if (compact) 18 else 21, weight = FontWeight.Bold)
                 Rule(if (compact) 8 else 17)
             }
             if (width >= 560.dp) {
-                Battery(state.batteryPercent, state.plugged, state.charging)
+                Battery(state.batteryPercent, state.batteryIndicator)
                 Rule(if (compact) 8 else 10)
             }
             val settings = page == Page.Dashboard || (page == Page.Pair && state.hosts.isEmpty() && state.pairing == null)
@@ -208,9 +209,13 @@ private fun Connection(host: Host, compact: Boolean, statusOnly: Boolean) {
 }
 
 @Composable
-private fun Battery(percent: Int?, plugged: Boolean, charging: Boolean) {
+internal fun Battery(percent: Int?, indicator: BatteryIndicator) {
     val foreground = MaterialTheme.colorScheme.onSurface
-    val fill = if (charging) LocalStyle.current.line else foreground
+    val fill = when (indicator) {
+        BatteryIndicator.Error -> MaterialTheme.colorScheme.error
+        BatteryIndicator.Plugged, BatteryIndicator.Battery -> foreground
+        else -> LocalStyle.current.line
+    }
     Canvas(Modifier.size(27.dp, 13.dp)) {
         val body = Size(size.width - 3.dp.toPx(), size.height)
         val inset = 3.dp.toPx()
@@ -223,8 +228,18 @@ private fun Battery(percent: Int?, plugged: Boolean, charging: Boolean) {
         }
     }
     Spacer(Modifier.width(5.dp))
-    if (charging) Symbol(R.drawable.ic_bolt, 16.dp, color = fill, description = "正在充电")
-    else if (plugged) Symbol(R.drawable.ic_plug, 16.dp, description = "已接电源")
-    Spacer(Modifier.width(5.dp))
+    val icon = when (indicator) {
+        BatteryIndicator.Error -> R.drawable.ic_warning
+        BatteryIndicator.Restoring -> R.drawable.ic_restore
+        BatteryIndicator.Paused -> R.drawable.ic_pause
+        BatteryIndicator.Charging -> R.drawable.ic_bolt
+        BatteryIndicator.Full -> R.drawable.ic_check
+        BatteryIndicator.Plugged -> R.drawable.ic_plug
+        BatteryIndicator.Battery -> null
+    }
+    if (icon != null) {
+        Symbol(icon, 16.dp, color = fill, description = indicator.label)
+        Spacer(Modifier.width(5.dp))
+    }
     Label(if (percent == null) "—" else "$percent%", 17, weight = FontWeight.Medium)
 }

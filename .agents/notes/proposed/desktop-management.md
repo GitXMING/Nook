@@ -1,6 +1,6 @@
 # 电脑端管理窗口与托盘
 
-**状态**　v0.5 桌面管理已实现，Windows x64 部分验收通过。界面操作和跨平台待补验项见[验收记录](#验收记录)。
+**状态 · 部分通过**　桌面管理已实现。Windows x64 记录对应协议 v3，macOS 仅做了[桌面空闲对照](#macos-空闲短测)。见[验收现状](../../../docs/DEVELOPMENT.md#验收现状)。
 
 [开发路线](../../../docs/DEVELOPMENT.md) · [多屏授权](multi-display.md) · [统计数据源](usage-sources.md)
 
@@ -39,7 +39,9 @@ flowchart TD
 
 ## 验收记录
 
-2026-12-16，Nook 0.1.0，Windows x64，.NET 11.0.100，桌面版及命令行版均为 Release Native AOT。Android 16 小米 14 通过 USB 连接，使用本机 Magpie 和协议 v3。
+### Windows 历史记录（协议 v3）
+
+2026-12-16，Nook 0.1.0，Windows x64，.NET 11.0.100，桌面版及命令行版均为 Release Native AOT。Android 16 小米 14 通过 USB 连接，使用本机 Magpie。
 
 | 项目 | 结果 | 证据与边界 |
 | --- | --- | --- |

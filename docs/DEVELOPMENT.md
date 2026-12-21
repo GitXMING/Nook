@@ -1,75 +1,44 @@
 # Nook 开发路线
 
-[使用与构建](../README.md) · [产品与技术](PRODUCT.md) · [编码规范](CODING.md) · [验收规范](ACCEPTANCE.md) · [通信协议](PROTOCOL.md)
-
-## 版本规划
-
-```mermaid
-flowchart TD
-    A["v0.1 · 补实机证据，测主机基线"] --> B["v0.2 · 多屏独立授权、任意主机的 AI 摘要"]
-    B --> C["v0.3 · 手机和平板横屏适配与看板模板"]
-    C --> D["v0.4 · 自由编排与本机保存"]
-    D --> E["v0.5 · 桌面管理与 Magpie 共享设置"]
-    A --> F["主机轻量化 · 空闲开销与重复传输"]
-    F --> G["按阶段复测 CPU、内存、流量和恢复时延"]
-    B --> G
-```
-
-**当前进度 · 2026-12-16**　构建版本仍为 **v0.1.0**，两端使用[协议 v4](PROTOCOL.md)。已实现[多屏独立授权](../.agents/notes/proposed/multi-display.md#验收记录)、[多订阅用量](../.agents/notes/proposed/usage-sources.md#验收记录)、[横屏模板与组件编排](../.agents/notes/proposed/android-widgets.md#验收记录)和[桌面管理窗口](../.agents/notes/proposed/desktop-management.md#验收记录)。各提案内分别记录实测结果与待补验项，尚未全平台验收。
-
-**最近交付**　[主机轻量化与 WebSocket 推送](../.agents/notes/proposed/host-efficiency.md#验收记录)已完成 v4 两端开发。Mac mini 与 Android 8.1 平板完成前后各 30 分钟对照，验收部分通过。测量结束后已将 v4 安装至 Mac 与平板，保留主机证书和原平板授权，开启 Magpie 两个订阅、总量与服务商分项。
-
-**Android 看板更新**　[订阅面板与全屏用量明细](../.agents/notes/proposed/android-widgets.md#验收记录)已安装到平板与小米 14，两屏连接 Mac mini。已核对[双屏三通道](../.agents/notes/proposed/multi-display.md#双屏实机补验)、独立选择订阅、模板和主题、分项显示与逻辑切换。手机使用 Wi-Fi，未计为第二条 USB。两屏已覆盖安装[统一控件版本](../.agents/notes/proposed/android-widgets.md#2026-12-16--android-控件与主题)，模板、组件及弹窗选择使用同一套主题样式。
-
-**下一步**　按[待补验](../.agents/notes/proposed/host-efficiency.md#待补验)优先补双 USB 实际拔插、联动和跨平台，再逐项补齐前四项提案。五份记录均留在 proposed。
-
-下表按[产品方向](PRODUCT.md#产品方向)安排工作次序，版本号用于讨论范围，不承诺发布日期。保留 WebSocket 长连接，主机轻量化贯穿各阶段。提案的维护和归档见[规划与决策记录](../AGENTS.md#规划与决策记录)。
-
-| 阶段 | 计划交付 | 如何判断完成 |
-| --- | --- | --- |
-| v0.2 | [多屏独立授权](../.agents/notes/proposed/multi-display.md)与[多订阅用量](../.agents/notes/proposed/usage-sources.md)。先用现有管理入口支持逐台操作，解除 Mac mini 和 Codex 限制 | 同一电脑可同时服务多屏，撤销一台不影响另一台。切换电脑只看所选主机的摘要，服务商分项与总量口径清楚 |
-| v0.3 | [手机与平板横屏适配](../.agents/notes/proposed/android-widgets.md)。只做横屏，按可用宽高和长宽比调整综合看板、系统监控、AI 用量三套模板 | 不同尺寸和比例下均可配对、看清读数和操作设置。首页无需纵向滚动。各屏独立选模板和联动方式，首次配对后无需编排 |
-| v0.4 | [自由编排](../.agents/notes/proposed/android-widgets.md#自由编排)。每块屏幕只存一套布局，支持增删、移动、缩放和配置组件 | 各屏重启后保留自己的布局。切主机、换主题或临时重排不覆盖布局。越界、冲突不生效，重复使用同一指标不增加连接和采集次数 |
-| v0.5 | [桌面管理窗口](../.agents/notes/proposed/desktop-management.md)与[统计数据源管理](../.agents/notes/proposed/usage-sources.md)。保留托盘和无桌面命令行 | 三页与本机命令行共用设备授权、USB 状态和 Magpie 共享范围。隐藏或重开窗口不重启服务。无托盘时提供可见窗口 |
-
-**后续评估**　单个组件跨电脑绑定、集中管理屏幕矩阵与同步主题、第三方组件扩展。先验证多屏独立工作，再决定集中编排的操作权限和配置归属。未选定的统计工具不列作已支持的数据源。
-
-### 主机轻量化与通信优化
-
-- **空闲**　无已认证通道时保留每 5 秒一次的本机 CPU 和内存，停止看板编码和网速、亮灭检测。30 分钟观察到编码 1,800 → 0，平均单核占用 1.108% → 0.102%。
-- **在线**　首帧完整，后续机器指标按秒、摘要按变化分发。双通道 TCP 下行减少 80.4%。单 USB 认证到首帧 410 → 57 ms，重新建立差分使首个有效 CPU 延后约 0.60 秒。未证实内存下降。详见[通信与恢复对照](../.agents/notes/proposed/host-efficiency.md#采样编码和通信)。
-- **取舍**　保留双通道实时推送与 USB 优先。当前没有引入按组件订阅或备用降频，详见[实施记录](../.agents/notes/proposed/host-efficiency.md#取舍与实施)。
-
-### 跨端改动的先后关系
-
-v0.2 已实现独立授权、逐台管理和多路 USB。每次配对创建独立凭据，手机型号和本机别名只用于展示。缺设备或网络条件的项目按[待补验清单](../.agents/notes/proposed/multi-display.md#待补验)跟踪，继续推进可独立验证的提案。两端统一使用[协议 v4](PROTOCOL.md)。新通道先同步完整状态，再接收每秒的机器读数和按变化更新的 Magpie 摘要。涉及不兼容变更时同步替换两端读写入口，不给旧字段保留回退路径。
-
-实施时同步复核[验收矩阵](ACCEPTANCE.md#验收矩阵)。v0.2 重点核对 A2、A4、C1–C3、E1、E2 的授权、通道与共享范围，v0.3–v0.4 复核 A1、B1–B5、C2、D1–D3 的布局和联动，v0.5 复核 E1、E2 的管理入口与生命周期。后续目标在各提案中，当前版本继续按现行契约验收。
-
-## 近期优先事项
-
-已记录 Apple Silicon Mac mini 与平板的早期联调，以及 Windows x64 主机与小米 14 的 USB 联调。Windows x64 两个入口已完成 Native AOT 发布，Linux x64 已通过目标编译。按[验证范围](../README.md#运行条件)继续补齐以下证据。
-
-1. **验证跨平台启动与驻留**。在 Windows、Linux 和不同型号的 Mac 上分别发布、启动主机端，核对采样、配对、重连与退出。记录桌面版和无桌面版的差异。无图形环境需要能独立运行命令行版。
-2. **验证多主机切换**。用两台独立主机核对翻页、通道选择和亮灭屏归属。分别测试真实拔插、仅 Wi-Fi 和双通道都不可用时的恢复。
-3. **验证横屏交互**。按[尺寸与比例](ACCEPTANCE.md#手机与平板横屏适配)核对模板、组件编辑和临时重排。在相同设备和构建类型下比较稳定刷新、重排、翻页与切换主题的帧耗时和内存。
-4. **验证长时间运行**。记录连续运行与息屏待机时的连接、内存和电量。区分未收到主机事件和收到事件后未执行联动，见 D3。
+[Android](../android/app/build.gradle.kts) 和[主机](../host/Directory.Build.props)当前构建版本均为 **0.1.0**，通信使用[协议 v4](PROTOCOL.md)。[验收现状](#验收现状)按设备和协议区分，阶段编号见[版本规划](#版本规划)。
 
 ## 代码入口
 
-| 变更方向 | 从哪里开始 | 对应验收 |
+| 改动 | 从哪里开始 | [验收](ACCEPTANCE.md#验收矩阵) |
 | --- | --- | --- |
 | 主机采样与显示事件 | [PlatformMonitor](../host/Nook.Core/Platforms/PlatformMonitor.cs) 负责差分与事件，各系统接口在同级目录 | A3、D2、E2 |
-| Magpie | [Magpie](../host/Nook.Core/Magpie.cs) 按[本机设置](../host/Nook.Core/UsageSharing.cs)读取订阅窗口和今日用量。[QuotaPanel 和 Today](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4 |
-| 配对、USB 与 Wi-Fi | [NookServer](../host/Nook.Core/Network/NookServer.cs)、[UsbBridge](../host/Nook.Core/UsbBridge.cs)、[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) | A2、C1、C3 |
-| 主机端生命周期 | [Agent](../host/Nook.Core/Agent.cs) 由 [桌面版](../host/Nook.Desktop/App.cs) 和 [命令行版](../host/Nook.Agent/Program.cs) 共用 | A1、A5、E1、E2 |
-| 桌面管理 | [AgentMenu](../host/Nook.Desktop/AgentMenu.cs) 管理托盘与窗口生命周期，[ManagementWindow](../host/Nook.Desktop/ManagementWindow.cs) 展示设备、数据源和设置，[DesktopSettings](../host/Nook.Desktop/DesktopSettings.cs) 管理启动显示偏好 | E1、E2 |
-| Android 显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理当前选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | B1、B2、C2、D1 |
-| 看板布局 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 负责模板展开、网格占用和布局校验，[BoardScreen](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 统一显示、编辑与分页。选择模板或确认实际改动时由 `DashboardViewModel.saveLayout` 写入本机 | B3–B5、C2 |
+| 采集与推送 | [Agent](../host/Nook.Core/Agent.cs) 调度采样，[NookServer](../host/Nook.Core/Network/NookServer.cs) 按通道分发 | A3、A5、C1 |
+| Magpie 共享 | [UsageSharing](../host/Nook.Core/UsageSharing.cs) 定义范围，[Magpie](../host/Nook.Core/Magpie.cs) 取数，[AiPanel](../android/app/src/main/java/com/yakun/nook/ui/AiPanel.kt) 展示摘要 | A4、C2 |
+| 配对与通道 | [NookServer](../host/Nook.Core/Network/NookServer.cs)、[UsbBridge](../host/Nook.Core/UsbBridge.cs)、[HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) | A2、C1、C3 |
+| 主机入口与管理 | [命令行](../host/Nook.Agent/Program.cs)和[桌面版](../host/Nook.Desktop/App.cs)共用 Agent。[AgentMenu](../host/Nook.Desktop/AgentMenu.cs) 管理托盘与[窗口](../host/Nook.Desktop/ManagementWindow.cs)，[DesktopSettings](../host/Nook.Desktop/DesktopSettings.cs) 保存启动偏好 | E1、E2 |
+| Android 显示与交互 | [DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 管理选择，[NookApp](../android/app/src/main/java/com/yakun/nook/ui/NookApp.kt) 组织页面，[NookTheme](../android/app/src/main/java/com/yakun/nook/ui/NookTheme.kt) 提供样式 | A1、B1、B2、C2 |
+| 看板布局与读数 | [BoardLayout](../android/app/src/main/java/com/yakun/nook/BoardLayout.kt) 展开模板并校验网格，[BoardEditor](../android/app/src/main/java/com/yakun/nook/ui/BoardEditor.kt) 负责显示、编辑与分页，[Metrics](../android/app/src/main/java/com/yakun/nook/ui/Metrics.kt) 绘制读数与曲线 | A3、B3–B5、C2 |
+| 屏幕联动 | [HostConnections](../android/app/src/main/java/com/yakun/nook/connection/HostConnections.kt) 处理事件，[DashboardViewModel](../android/app/src/main/java/com/yakun/nook/DashboardViewModel.kt) 判断归属，[MainActivity](../android/app/src/main/java/com/yakun/nook/MainActivity.kt) 执行 | D1–D3 |
+| 屏幕保护 | [ProtectionSettings](../android/app/src/main/java/com/yakun/nook/ProtectionSettings.kt) 定义设置，[ScreenProtection](../android/app/src/main/java/com/yakun/nook/ScreenProtection.kt) 计时与恢复，[WindowBrightness](../android/app/src/main/java/com/yakun/nook/WindowBrightness.kt) 换算窗口亮度，[PixelShift](../android/app/src/main/java/com/yakun/nook/ui/PixelShift.kt) 限制偏移 | B6、D6 |
+| 本机充电 | [ChargeControlService](../android/app/src/main/java/com/yakun/nook/ChargeControlService.kt) 管理阈值和验证周期，[ChargeDevice](../android/app/src/main/java/com/yakun/nook/ChargeDevice.kt) 与 [ChargeGuard](../android/app/src/main/java/com/yakun/nook/ChargeGuard.kt) 调用[守护脚本](../android/app/src/main/res/raw/charge_guard.sh)识别、停充与恢复 | D4、D5 |
 
-## 提交改动
+## 验收现状
 
-- 先确定用户能观察到的变化，找出同一状态的所有读写入口。优先复用现有实现。
-- 修改通信字段时同步更新两端模型、解析逻辑、展示和协议文档。修改主题时核对[界面规范](../DESIGN.md)中的两套主题。
-- 说明受影响的系统、构建方式和已完成的验收项。目标编译、原生发布与真机运行分别记录，未覆盖的环境明确标出。
-- 公开问题和变更说明使用脱敏数据。分享设备日志前移除账号、密钥、比对码、设备序列号、绝对路径和请求明细。
+**截至 2026-12-20**，整体验收部分通过。按[验收规范](ACCEPTANCE.md)优先补验双 USB 物理拔插、屏幕联动和跨平台运行。详细证据见各模块链接。
+
+| 模块与验收编号 | 已验证范围 | 主要待补验项 |
+| --- | --- | --- |
+| [主机与通信](../.agents/notes/proposed/host-efficiency.md#验收记录) · A3、A5、E2 | Mac mini 与 Android 8.1 平板完成 v4 单、双通道各 30 分钟对照 | Windows 与 Linux 原生环境复测 v4、真实网络切换与恢复 |
+| [多屏与授权](../.agents/notes/proposed/multi-display.md#双屏实机补验) · A2、C1–C3 | v4 下平板 USB 和 Wi-Fi、小米 14 Wi-Fi 同时在线，验证逻辑切换 | 双 USB 拔插、逐台撤销、两台独立主机间切换 |
+| [订阅与用量](../.agents/notes/proposed/usage-sources.md#双屏选择和分项展示) · A4、C2 | v4 双屏独立选择订阅，显示两组分项，共享关闭与恢复 | 两个服务商账本独立重算、单接口故障、跨主机隔离 |
+| [看板与编排](../.agents/notes/proposed/android-widgets.md#验收记录) · A1、B1–B5 | 两机主题、模板、组件编辑与冷启动恢复，小米 14 缩窗分页 | 更多尺寸、双屏分别保存布局、跨主机组件筛选 |
+| [分栏设置](../.agents/notes/proposed/android-charging.md#第一阶段实施记录) · A1、B1、B2 | 平板常规、紧凑双栏与单栏返回，小米 14 挖孔与手势返回 | 长内容滚动、主机增删和授权变化 |
+| [屏幕联动](../.agents/notes/proposed/android-screen-protection.md#真机验收) · D1–D3 | 仅核对两机手动息屏与唤醒时的应用状态 | 主机事件触发、切换后的控制权、整夜待机 |
+| [通用充电管理](../.agents/notes/proposed/android-charging-compatibility.md#实施与验收记录) · D4、D5 | Pad 当前安装第六版 R8 Release `21e487bb…`，同签覆盖成功并完成延迟 `Cmd discharging` 异步首停、关闭后恢复。小米 14 当前安装第七版 `Good|Cool` 修复包 R8 Release `b64bc7…`，同签覆盖保留数据并完成 qcom 首验、65% 暂停与关闭恢复。两机 Debug、Release、lint 均 0 errors、8 warnings，证书一致 | 两机下限复充和完整自然周期仍未完成。其余接口、升级矩阵和完整恢复分别补验 |
+| [屏幕保护](../.agents/notes/proposed/android-screen-protection.md#真机验收) · B6、D6 | 两机正式包验证 30 秒偏移、5 分钟调暗及 30 分钟连续运行 | 其他等待档、跨主机、授权异常与调暗中断 |
+| [桌面与命令行](../.agents/notes/proposed/desktop-management.md#macos-空闲短测) · E1、E2 | macOS 桌面窗口可见与隐藏时的空闲短测 | 在线开销、托盘退出、跨平台启动与驻留、无桌面运行 |
+
+**历史证据**　Windows x64 曾完成两入口 Native AOT 发布及小米 14 USB 联调，分别见 [v2 多屏](../.agents/notes/proposed/multi-display.md#windows-历史记录协议-v2)、[v3 共享](../.agents/notes/proposed/usage-sources.md#windows-历史记录协议-v3)与 [v3 桌面管理](../.agents/notes/proposed/desktop-management.md#windows-历史记录协议-v3)。Linux x64 仅有目标编译记录。这些结果不能证明 v4 已在相应平台实机通过。
+
+**已收尾 · 未采纳**　[Android 渲染性能试验](../.agents/notes/proposed/android-render-performance.md)保留双机测量与筛选依据，未合入候选，不列入待办。
+
+## 版本规划
+
+阶段号表示功能范围，不代表已发布的版本。v0.2 覆盖多屏授权和多订阅，v0.3 覆盖横屏模板，v0.4 覆盖本机自由编排，v0.5 覆盖桌面管理和共享设置。充电管理与屏幕保护未排定发布版本。
+
+跨电脑绑定单个组件、集中管理多屏与同步主题、第三方组件扩展仍在评估。决策和归档遵循[工程入口](../AGENTS.md#规划与决策记录)。
